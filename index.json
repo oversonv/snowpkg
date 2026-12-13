@@ -1,0 +1,455 @@
+{
+  "channel": "snowpkg",
+  "format": 2,
+  "generated_at": "2026-12-13T16:00:09.916952+00:00",
+  "packages": [
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "ncurses"
+      ],
+      "entrypoints": [
+        "payload/bin/aafire",
+        "payload/bin/aainfo",
+        "payload/bin/aalib-config",
+        "payload/bin/aasavefont",
+        "payload/bin/aatest"
+      ],
+      "filename": "packages/aalib_1.4rc5-13_aarch64.spkg",
+      "license": "LGPL-2.0",
+      "maintainer_scripts": [],
+      "name": "aalib",
+      "sha256": "a07bc4601c678f8d09b5aadbdd97e21e66a3d332202ad6d22c08e9de8b287202",
+      "size": 117895,
+      "version": "1.4rc5-13"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "fmt",
+        "libc++",
+        "libexpat",
+        "libpng",
+        "libzopfli",
+        "zlib"
+      ],
+      "entrypoints": [
+        "payload/bin/aapt",
+        "payload/bin/zipalign"
+      ],
+      "filename": "packages/aapt_16.0.0.4-4_aarch64.spkg",
+      "license": "Apache-2.0",
+      "maintainer_scripts": [],
+      "name": "aapt",
+      "sha256": "f0328c765093290a2a34e8e461a47214b6dee75e4d6e0e842c3a228bb675220b",
+      "size": 533575,
+      "version": "16.0.0.4-4"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "abseil-cpp",
+        "fmt",
+        "libc++",
+        "libexpat",
+        "libpng",
+        "libprotobuf",
+        "libzopfli",
+        "zlib"
+      ],
+      "entrypoints": [
+        "payload/bin/aapt2"
+      ],
+      "filename": "packages/aapt2_16.0.0.4-4_aarch64.spkg",
+      "license": "Apache-2.0",
+      "maintainer_scripts": [],
+      "name": "aapt2",
+      "sha256": "dfcf8a019d7f22505d2bbf28c14b967a8e83731cff66f9e50a2c8da017267741",
+      "size": 1130497,
+      "version": "16.0.0.4-4"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "dvtm"
+      ],
+      "entrypoints": [
+        "payload/bin/abduco"
+      ],
+      "filename": "packages/abduco_0.6-4_aarch64.spkg",
+      "license": "ISC",
+      "maintainer_scripts": [],
+      "name": "abduco",
+      "sha256": "d58905a27688985fe06cc7f24f1fbebf0f2542815a1da8cc8c4068d56cadf324",
+      "size": 11045,
+      "version": "0.6-4"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "fmt",
+        "googletest",
+        "libc++",
+        "libexpat",
+        "libpng",
+        "libzopfli",
+        "zlib"
+      ],
+      "entrypoints": [
+        "payload/bin/aidl"
+      ],
+      "filename": "packages/aidl_16.0.0.4-4_aarch64.spkg",
+      "license": "Apache-2.0",
+      "maintainer_scripts": [],
+      "name": "aidl",
+      "sha256": "6570ce9b9eb89caf8e7e59046689d9099a44f02c849247a9142f6d0ec1e84608",
+      "size": 565440,
+      "version": "16.0.0.4-4"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "boost",
+        "libc++",
+        "miniupnpc",
+        "openssl",
+        "zlib"
+      ],
+      "entrypoints": [
+        "payload/bin/i2pd"
+      ],
+      "filename": "packages/i2pd_3.0.0-1_aarch64.spkg",
+      "license": "BSD 3-Clause",
+      "maintainer_scripts": [],
+      "name": "i2pd",
+      "sha256": "4e35dda70f3e63897a9b66847e367e76e6480e1e240035dcf8137fb456c97f94",
+      "size": 1838597,
+      "version": "3.0.0-1"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/iat"
+      ],
+      "filename": "packages/iat_0.1.7_aarch64.spkg",
+      "license": "GPL-3.0",
+      "maintainer_scripts": [],
+      "name": "iat",
+      "sha256": "6673161447b696c52bbdb73b6cf4039adda7c2825aa2b39dbe3cf00e21fa031e",
+      "size": 26714,
+      "version": "0.1.7"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "libcurl",
+        "libgnutls",
+        "libigloo",
+        "libogg",
+        "libvorbis",
+        "libxml2",
+        "libxslt",
+        "media-types",
+        "openssl"
+      ],
+      "entrypoints": [
+        "payload/bin/icecast"
+      ],
+      "filename": "packages/icecast_2.5.0_aarch64.spkg",
+      "license": "GPL-2.0",
+      "maintainer_scripts": [],
+      "name": "icecast",
+      "sha256": "5abd15baf6b22a68c3974650626f88514a5de31a7d50c6eda2ca1e3a0934170b",
+      "size": 634370,
+      "version": "2.5.0"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "libshout"
+      ],
+      "entrypoints": [
+        "payload/bin/ices"
+      ],
+      "filename": "packages/ices_2.0.3-1_aarch64.spkg",
+      "license": "GPL-2.0",
+      "maintainer_scripts": [],
+      "name": "ices",
+      "sha256": "a830825727beb501e638035d8410975e5f1bdf6e29e32d0b40ae4c656c760d26",
+      "size": 46866,
+      "version": "2.0.3-1"
+    },
+    {
+      "architecture": "all",
+      "dependencies": [
+        "perl"
+      ],
+      "entrypoints": [],
+      "filename": "packages/icon-naming-utils_0.8.90_all.spkg",
+      "license": "GPL-2.0-only",
+      "maintainer_scripts": [
+        "postinst"
+      ],
+      "name": "icon-naming-utils",
+      "sha256": "78c3829cf362608230f63a9f0ada4927c515de4afdf860caad3aa1374d80f009",
+      "size": 7352,
+      "version": "0.8.90"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/m4"
+      ],
+      "filename": "packages/m4_1.4.21_aarch64.spkg",
+      "license": "GPL-3.0",
+      "maintainer_scripts": [],
+      "name": "m4",
+      "sha256": "5b094efd5035fd996b3ea836dc6538e8c0b6df6c2ebd4afeda976bc0e9e05e95",
+      "size": 223074,
+      "version": "1.4.21"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/macchina"
+      ],
+      "filename": "packages/macchina_6.4.0-1_aarch64.spkg",
+      "license": "MIT",
+      "maintainer_scripts": [],
+      "name": "macchina",
+      "sha256": "c9f23f9e7e7c5cadae870c7f5de5ebce357c9ca32e088d28723524ba93fc3340",
+      "size": 599076,
+      "version": "6.4.0-1"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/wormhole-rs"
+      ],
+      "filename": "packages/magic-wormhole-rs_0.8.1_aarch64.spkg",
+      "license": "EUPL-1.2",
+      "maintainer_scripts": [],
+      "name": "magic-wormhole-rs",
+      "sha256": "1ea40f83232a39096b1fb84afa52ce05c693a888c0edd32efe249cc142e1ddb0",
+      "size": 2693916,
+      "version": "0.8.1"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/mailpit"
+      ],
+      "filename": "packages/mailpit_1.34.1_aarch64.spkg",
+      "license": "MIT",
+      "maintainer_scripts": [],
+      "name": "mailpit",
+      "sha256": "0570679bf750b372a7f00d827f9a0f07edd72ae4f63883cb4e35a905d5b5f25b",
+      "size": 8516869,
+      "version": "1.34.1"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "libc++",
+        "libc-client"
+      ],
+      "entrypoints": [
+        "payload/bin/mailsync"
+      ],
+      "filename": "packages/mailsync_5.2.7-2_aarch64.spkg",
+      "license": "GPL-2.0",
+      "maintainer_scripts": [],
+      "name": "mailsync",
+      "sha256": "64f3670fbf664a416fb261304c4f88186513db13fd2799e3aec6f692446d0acb",
+      "size": 73455,
+      "version": "5.2.7-2"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "gdbm",
+        "libandroid-glob",
+        "libcrypt",
+        "libiconv",
+        "libltdl",
+        "libunistring",
+        "ncurses",
+        "readline"
+      ],
+      "entrypoints": [
+        "payload/bin/comsatd",
+        "payload/bin/decodemail",
+        "payload/bin/dotlock",
+        "payload/bin/frm",
+        "payload/bin/from",
+        "payload/bin/imap4d",
+        "payload/bin/lmtpd",
+        "payload/bin/mail",
+        "payload/bin/mailutils",
+        "payload/bin/mailutils-config",
+        "payload/bin/mda",
+        "payload/bin/messages",
+        "payload/bin/mimeview",
+        "payload/bin/movemail",
+        "payload/bin/mu-mh/ali",
+        "payload/bin/mu-mh/anno",
+        "payload/bin/mu-mh/burst",
+        "payload/bin/mu-mh/comp",
+        "payload/bin/mu-mh/fmtcheck",
+        "payload/bin/mu-mh/folder",
+        "payload/bin/mu-mh/forw",
+        "payload/bin/mu-mh/inc",
+        "payload/bin/mu-mh/install-mh",
+        "payload/bin/mu-mh/mark",
+        "payload/bin/mu-mh/mhl",
+        "payload/bin/mu-mh/mhn",
+        "payload/bin/mu-mh/mhparam",
+        "payload/bin/mu-mh/mhpath",
+        "payload/bin/mu-mh/mhseq",
+        "payload/bin/mu-mh/msgchk",
+        "payload/bin/mu-mh/pick",
+        "payload/bin/mu-mh/prompter",
+        "payload/bin/mu-mh/refile",
+        "payload/bin/mu-mh/repl",
+        "payload/bin/mu-mh/rmf",
+        "payload/bin/mu-mh/rmm",
+        "payload/bin/mu-mh/scan",
+        "payload/bin/mu-mh/send",
+        "payload/bin/mu-mh/show",
+        "payload/bin/mu-mh/sortm",
+        "payload/bin/mu-mh/whatnow",
+        "payload/bin/mu-mh/whom",
+        "payload/bin/pop3d",
+        "payload/bin/popauth",
+        "payload/bin/putmail",
+        "payload/bin/readmsg",
+        "payload/bin/sieve"
+      ],
+      "filename": "packages/mailutils_3.21_aarch64.spkg",
+      "license": "LGPL-3.0, GPL-3.0",
+      "maintainer_scripts": [],
+      "name": "mailutils",
+      "sha256": "ccfdb45171879b6d6c4d4335719c410667d6ba5ed82a772f95ef078b030fd539",
+      "size": 1319524,
+      "version": "3.21"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "libffi",
+        "libtasn1"
+      ],
+      "entrypoints": [
+        "payload/bin/p11-kit",
+        "payload/bin/trust"
+      ],
+      "filename": "packages/p11-kit_0.26.6_aarch64.spkg",
+      "license": "BSD 3-Clause",
+      "maintainer_scripts": [],
+      "name": "p11-kit",
+      "sha256": "64a6057e904d60283d9c02e1a18d0a26e118bd4d8b5367494a9d4cfea9226f4b",
+      "size": 585440,
+      "version": "0.26.6"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "bash",
+        "curl",
+        "gpgme",
+        "libandroid-glob",
+        "libarchive",
+        "libcurl",
+        "openssl",
+        "termux-keyring",
+        "termux-licenses"
+      ],
+      "entrypoints": [
+        "payload/bin/makepkg",
+        "payload/bin/makepkg-template",
+        "payload/bin/pacman",
+        "payload/bin/pacman-alternatives",
+        "payload/bin/pacman-conf",
+        "payload/bin/pacman-db-upgrade",
+        "payload/bin/pacman-key",
+        "payload/bin/repo-add",
+        "payload/bin/testpkg",
+        "payload/bin/vercmp"
+      ],
+      "filename": "packages/pacman_7.1.0-9_aarch64.spkg",
+      "license": "GPL-2.0",
+      "maintainer_scripts": [
+        "postinst"
+      ],
+      "name": "pacman",
+      "sha256": "8aea59bc722b7b768774aa4ba947f4b8931eb7e534e0cdc7976b00f740bffc16",
+      "size": 305212,
+      "version": "7.1.0-9"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "ncurses"
+      ],
+      "entrypoints": [
+        "payload/bin/pacmanedit",
+        "payload/bin/pacmanplay"
+      ],
+      "filename": "packages/pacman4console_1.3-6_aarch64.spkg",
+      "license": "GPL-2.0",
+      "maintainer_scripts": [],
+      "name": "pacman4console",
+      "sha256": "08c0299944331dfa9e6fd7219bd4c6de483fc0d9c125de6ecb1c6fc0cea04696",
+      "size": 14344,
+      "version": "1.3-6"
+    },
+    {
+      "architecture": "arm64",
+      "dependencies": [
+        "libc++",
+        "python"
+      ],
+      "entrypoints": [
+        "payload/bin/interrogate",
+        "payload/bin/interrogate_module",
+        "payload/bin/parse_file",
+        "payload/bin/test_interrogate"
+      ],
+      "filename": "packages/panda3d_1.10.16-1_aarch64.spkg",
+      "license": "BSD 3-Clause",
+      "maintainer_scripts": [],
+      "name": "panda3d",
+      "sha256": "05e0f7592a626a669500f69430d7606ffd1f3c4579a8de33e1ad446377efdade",
+      "size": 4043362,
+      "version": "1.10.16-1"
+    },
+    {
+      "architecture": "all",
+      "dependencies": [
+        "7zip",
+        "par2",
+        "python",
+        "python-cryptography",
+        "python-sabyenc3",
+        "termux-tools",
+        "unrar",
+        "unzip"
+      ],
+      "entrypoints": [
+        "payload/bin/sabnzbd"
+      ],
+      "filename": "packages/sabnzbd_5.1.3_all.spkg",
+      "license": "GPL-2.0, GPL-3.0",
+      "maintainer_scripts": [],
+      "name": "sabnzbd",
+      "sha256": "84eda392ba9f0574eeb0131305606a5083f19cf6a9d6df70947403c8c8c2c8fe",
+      "size": 1205870,
+      "version": "5.1.3"
+    }
+  ]
+}
