@@ -488,14 +488,28 @@ func TestIndexUpsert(t *testing.T) {
 }
 
 func TestMapPayloadPath(t *testing.T) {
+	// Expectations follow snowman's mapDebPayloadPath exactly (INT-12:
+	// sbin/games fold into payload/bin; Android app prefixes stripped).
 	cases := map[string]string{
 		"./usr/bin/x":       "payload/bin/x",
-		"usr/sbin/y":        "payload/sbin/y",
-		"./usr/games/z":     "payload/games/z",
+		"usr/sbin/y":        "payload/bin/y",
+		"./usr/games/z":     "payload/bin/z",
 		"./usr/lib/liba.so": "payload/usr/lib/liba.so",
 		"./usr/share/doc/r": "payload/usr/share/doc/r",
 		"./etc/conf":        "payload/etc/conf",
 		"bin/direct":        "payload/bin/direct",
+		"sbin/direct":       "payload/bin/direct",
+		"games/direct":      "payload/bin/direct",
+
+		"data/data/com.termux/files/usr/lib/x.so":     "payload/usr/lib/x.so",
+		"data/data/com.termux/files/usr/bin/tool":     "payload/bin/tool",
+		"data/data/com.termux/files/usr/sbin/tool":    "payload/bin/tool",
+		"data/data/com.termux/files/usr/share/doc/r":  "payload/usr/share/doc/r",
+		"data/user/0/com.termux/files/usr/lib/x.so":   "payload/usr/lib/x.so",
+		"data/user/0/com.termux/files/usr/games/tool": "payload/bin/tool",
+		"/data/data/com.termux/files/usr/lib/x.so":    "payload/usr/lib/x.so",
+		"/data/user/0/com.termux/files/usr/bin/tool":  "payload/bin/tool",
+		"./data/data/com.termux/files/usr/lib/x.so":   "payload/usr/lib/x.so",
 	}
 	for in, want := range cases {
 		got, err := mapPayloadPath(in)

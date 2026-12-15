@@ -54,9 +54,11 @@ deterministically (2-space indent, trailing newline).
 `.spkg` packages may only carry free licenses. A license identifier is
 **required** for every package: in single mode `-license` is mandatory; in
 batch mode it comes from `-license-map` (or the `-license` fallback).
-Licenses matching (case-insensitively) `non-free`, `proprietary`,
-`unlicensed` or `unknown` are refused, as is a missing license. License
-validation happens before any output is written.
+Licenses matching (case-insensitively, ignoring spaces/hyphens)
+`nonfree`, `notfree`, `proprietary`, `unlicensed` or `unknown` are refused,
+as is a missing license. License validation happens before any output is
+written. Only the architectures `aarch64`/`arm64`, `x86_64`/`amd64` and
+`all` are accepted; anything else is refused as unsupported.
 
 ## Determinism
 
@@ -64,16 +66,25 @@ The same input `.deb` always produces a byte-identical `.spkg`:
 
 - tar entries sorted by full path, `mtime` 0, uid/gid 0, empty uname/gname
 - modes sanitised (`& 0o777 &^ 0o002`; directories `0o755`)
-- compressed with `zstd -19 -q -c` (single-threaded by default)
+- compressed with `zstd -19 -q -c -T1` (explicitly single-threaded)
 
-Payload paths are mapped like the Snowman deb converter: `usr/bin`,
-`usr/sbin` and `usr/games` lose their `usr/` prefix (`payload/bin/...`),
-everything else becomes `payload/<path>`. Absolute paths and paths escaping
-the prefix with `..` are rejected. Symlinks stay symlinks (their checksum
-is the SHA-256 of the target string); hardlinks are materialised when their
-target was already emitted, otherwise conversion fails. Special files
-(devices, FIFOs) are skipped with a warning count. The decompressed data
-tar is capped at 512 MiB.
+Payload paths are mapped exactly like the Snowman deb converter
+(`mapDebPayloadPath`): `usr/bin`, `usr/sbin` and `usr/games` (and root-level
+`bin`/`sbin`/`games`) all fold into `payload/bin/...`, so sbin/games tools
+are entrypoints; other `usr/*` paths become `payload/usr/*`; Android app
+prefixes (`data/data/<app>/files/usr/`, `data/user/<u>/<app>/files/usr/`)
+are stripped so no `payload/data/...` paths leak. Absolute paths and paths
+escaping the prefix with `..` are rejected. Symlink targets are rewritten
+the same way (absolute targets are mapped into the payload namespace and
+relativised, relative targets are resolved against the link's deb
+directory and mapped); a target that escapes the package root is rejected.
+The checksum of a symlink is the SHA-256 of its *stored* (rewritten) target
+string. Hardlinks are materialised when their target was already emitted,
+otherwise conversion fails. Special files (devices, FIFOs) are skipped with
+a warning count. The decompressed data tar is capped at 512 MiB. Package
+name and version from the control file are validated against their allowed
+charsets before the output filename is built, so a crafted `.deb` cannot
+write outside `-out`.
 
 ## Exit codes
 

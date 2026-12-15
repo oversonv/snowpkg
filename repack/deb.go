@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -20,6 +21,11 @@ const maxDecompressedDataTar = 512 << 20
 
 // maxDecompressedControlTar caps the (much smaller) control tar expansion.
 const maxDecompressedControlTar = 64 << 20
+
+// maxArLongName caps a declared ar long-name table / BSD long name size.
+// The bound is checked BEFORE allocating based on the declared size, so a
+// crafted header cannot force a huge allocation.
+const maxArLongName = 1 << 20
 
 // maintainerScriptNames are the control.tar members carried verbatim into
 // maintainer/<name> in the .spkg. They are never executed by this tool.
@@ -54,12 +60,20 @@ func parseDeb(ctx context.Context, debPath string) (*debPackage, error) {
 		return nil, fmt.Errorf("%s: %w", debPath, err)
 	}
 
-	var controlName, dataName string
+	// Deterministic member selection: walk member names in sorted order so
+	// a (pathological) deb with several control.tar.*/data.tar.* variants
+	// always picks the same one.
+	memberNames := make([]string, 0, len(members))
 	for name := range members {
-		if strings.HasPrefix(name, "control.tar") {
+		memberNames = append(memberNames, name)
+	}
+	sort.Strings(memberNames)
+	var controlName, dataName string
+	for _, name := range memberNames {
+		if controlName == "" && strings.HasPrefix(name, "control.tar") {
 			controlName = name
 		}
-		if strings.HasPrefix(name, "data.tar") {
+		if dataName == "" && strings.HasPrefix(name, "data.tar") {
 			dataName = name
 		}
 	}
@@ -79,9 +93,12 @@ func parseDeb(ctx context.Context, debPath string) (*debPackage, error) {
 		return nil, fmt.Errorf("%s: %w", debPath, err)
 	}
 	control, scripts, err := parseControlTar(controlRc)
-	controlRc.Close()
+	closeErr := controlRc.Close()
 	if err != nil {
 		return nil, fmt.Errorf("%s: control.tar: %w", debPath, err)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("%s: control.tar: %w", debPath, closeErr)
 	}
 
 	dataBytes, err := memberBytes(f, members[dataName])
@@ -145,12 +162,20 @@ func readArIndex(r io.ReaderAt) (map[string]arMember, error) {
 		}
 
 		dataOffset := offset + headerSize
+		// Bounds-check the whole member against the archive size BEFORE
+		// allocating anything sized by a declared header field.
+		if dataOffset+size > archiveSize {
+			return nil, fmt.Errorf("truncated ar member at offset %d (declared size %d beyond archive)", offset, size)
+		}
 		name := rawName
 		payloadSize := size
 
 		switch {
 		case rawName == "//":
 			// GNU string table: remember it, not a real member.
+			if size > maxArLongName {
+				return nil, fmt.Errorf("GNU long-name table too large (%d bytes > %d) at offset %d", size, maxArLongName, offset)
+			}
 			longNames = make([]byte, size)
 			if size > 0 {
 				if _, err := r.ReadAt(longNames, dataOffset); err != nil {
@@ -164,6 +189,9 @@ func readArIndex(r io.ReaderAt) (map[string]arMember, error) {
 			n, err := strconv.ParseInt(rawName[3:], 10, 64)
 			if err != nil || n < 0 || n > size {
 				return nil, fmt.Errorf("bad BSD long name at offset %d", offset)
+			}
+			if n > maxArLongName {
+				return nil, fmt.Errorf("BSD long name too large (%d bytes > %d) at offset %d", n, maxArLongName, offset)
 			}
 			nameBytes := make([]byte, n)
 			if n > 0 {

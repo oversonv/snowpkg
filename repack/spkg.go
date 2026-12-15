@@ -44,16 +44,69 @@ type RepackResult struct {
 }
 
 // validateLicense enforces the free-license policy: a license must be present
-// and must not be non-free/proprietary/unlicensed/unknown (case-insensitive).
+// and must not be non-free/proprietary/unlicensed/unknown. Matching is
+// case-insensitive and insensitive to spaces/hyphens/underscores, so
+// spellings like "non free", "NotFree" and "not-free" are also refused.
 func validateLicense(license string) error {
 	lic := strings.TrimSpace(license)
 	if lic == "" {
 		return fmt.Errorf("missing license: a free license identifier is required (-license or license map)")
 	}
-	lower := strings.ToLower(lic)
-	for _, bad := range []string{"non-free", "nonfree", "proprietary", "unlicensed", "unknown"} {
-		if strings.Contains(lower, bad) {
+	norm := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '-', '_':
+			return -1
+		}
+		return r
+	}, strings.ToLower(lic))
+	for _, bad := range []string{"nonfree", "notfree", "proprietary", "unlicensed", "unknown"} {
+		if strings.Contains(norm, bad) {
 			return fmt.Errorf("refusing non-free or unknown license %q", license)
+		}
+	}
+	return nil
+}
+
+// validatePackageName checks a Debian package name before it is used in an
+// output filename: lowercase letters, digits, '+', '-', '.'; must start
+// with a letter or digit. Anything else (notably '/' or "..") is rejected.
+func validatePackageName(name string) error {
+	if name == "" {
+		return fmt.Errorf("invalid package name %q: empty", name)
+	}
+	for i, ch := range name {
+		isAlnum := ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9'
+		if i == 0 {
+			if !isAlnum {
+				return fmt.Errorf("invalid package name %q: must start with a lowercase letter or digit", name)
+			}
+			continue
+		}
+		if !isAlnum && ch != '+' && ch != '-' && ch != '.' {
+			return fmt.Errorf("invalid package name %q: character %q not allowed", name, ch)
+		}
+	}
+	return nil
+}
+
+// validateVersion checks a Debian version before it is used in an output
+// filename: non-empty, no leading dot, no ".." sequence and no '/'; allowed
+// charset is [0-9A-Za-z.+:~-].
+func validateVersion(version string) error {
+	if version == "" {
+		return fmt.Errorf("invalid version %q: empty", version)
+	}
+	if strings.HasPrefix(version, ".") {
+		return fmt.Errorf("invalid version %q: leading dot", version)
+	}
+	if strings.Contains(version, "..") || strings.Contains(version, "/") {
+		return fmt.Errorf("invalid version %q: contains path separator or ..", version)
+	}
+	for _, ch := range version {
+		ok := ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' ||
+			ch == '.' || ch == '+' || ch == ':' || ch == '~' || ch == '-'
+		if !ok {
+			return fmt.Errorf("invalid version %q: character %q not allowed", version, ch)
 		}
 	}
 	return nil
@@ -74,56 +127,213 @@ func resolveLicense(opts RepackOptions, debPath, pkgName string) string {
 }
 
 // debArchToGOArch maps a Debian architecture to the GOARCH spelling used in
-// package.toml / index.json. Unknown values pass through unchanged.
-func debArchToGOArch(debArch string) string {
+// package.toml / index.json. Only the architectures FORMAT.md allows are
+// accepted; anything else is an error.
+func debArchToGOArch(debArch string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(debArch)) {
 	case "aarch64", "arm64":
-		return "arm64"
+		return "arm64", nil
 	case "x86_64", "amd64":
-		return "amd64"
+		return "amd64", nil
 	case "all":
-		return "all"
-	case "i386", "i686":
-		return "386"
-	case "armhf", "armel", "arm":
-		return "arm"
+		return "all", nil
 	default:
-		return strings.TrimSpace(debArch)
+		return "", fmt.Errorf("unsupported architecture %q", debArch)
 	}
 }
 
-// mapPayloadPath maps a data-tar path to its payload path:
+// --- Payload path mapping -----------------------------------------------
 //
-//	usr/bin|x, usr/sbin|x, usr/games|x -> payload/<rest>   (usr/ stripped)
-//	other paths                        -> payload/<path>
-//
-// Absolute paths and paths escaping via ".." after cleaning are rejected.
-func mapPayloadPath(in string) (string, error) {
-	if strings.HasPrefix(in, "/") {
-		return "", fmt.Errorf("absolute payload path %q rejected", in)
+// These functions are a faithful port of snowman's deb consumer mapping
+// (snowman/internal/archive/deb/payload.go: normalizeDebPayloadPath,
+// trimAndroidAppPrefix, isAndroidAppUsrRoot, mapDebPayloadPath,
+// mapDebPayloadDirectoryPath, normalizeDebSymlinkTarget), so a .spkg
+// produced here installs exactly as snowman would convert the same .deb.
+// The one deliberate superset: payload paths with a leading slash that
+// carry an Android app prefix ("/data/data/<app>/files/usr/...",
+// "/data/user/<u>/<app>/files/usr/...") have the slash stripped and are
+// then processed like their relative form; snowman rejects any leading
+// slash. All other absolute paths are rejected.
+
+// normalizePayloadPath ports snowman's normalizeDebPayloadPath. It returns
+// "" (no error) for paths that clean to the package root ("." entries).
+func normalizePayloadPath(raw string) (string, error) {
+	if raw == "" || strings.Contains(raw, "\\") {
+		return "", fmt.Errorf("unsafe absolute or empty Debian payload path %q", raw)
 	}
-	cleaned := path.Clean("/" + strings.TrimPrefix(in, "./"))
-	// path.Clean on "/"+name collapses any ".." against the root, so check
-	// the raw cleaned form (without the artificial root) for escapes too.
-	raw := path.Clean(strings.TrimPrefix(in, "./"))
-	if raw == ".." || strings.HasPrefix(raw, "../") {
-		return "", fmt.Errorf("payload path %q escapes install prefix", in)
+	if strings.HasPrefix(raw, "/data/data/") || strings.HasPrefix(raw, "/data/user/") {
+		raw = strings.TrimPrefix(raw, "/")
+	} else if strings.HasPrefix(raw, "/") {
+		return "", fmt.Errorf("unsafe absolute or empty Debian payload path %q", raw)
 	}
-	rel := strings.TrimPrefix(cleaned, "/")
-	if rel == "" || rel == "." {
-		return "", fmt.Errorf("empty payload path %q", in)
+	value := raw
+	for strings.HasPrefix(value, "./") {
+		value = strings.TrimPrefix(value, "./")
 	}
-	parts := strings.Split(rel, "/")
-	for _, p := range parts {
-		if p == ".." {
-			return "", fmt.Errorf("payload path %q contains ..", in)
+	clean := path.Clean(value)
+	if clean == "." || clean == "" {
+		return "", nil
+	}
+	if clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", fmt.Errorf("Debian payload path escapes package root: %q", raw)
+	}
+	return clean, nil
+}
+
+// trimAndroidAppPrefix ports snowman's trimAndroidAppPrefix: strips
+// "data/data/<app>/files/usr/" and "data/user/<u>/<app>/files/usr/".
+func trimAndroidAppPrefix(raw string) (string, bool) {
+	if strings.HasPrefix(raw, "data/data/") {
+		rest := strings.TrimPrefix(raw, "data/data/")
+		if idx := strings.Index(rest, "/files/usr/"); idx > 0 {
+			return rest[idx+len("/files/usr/"):], true
 		}
 	}
-	if len(parts) >= 2 && parts[0] == "usr" &&
-		(parts[1] == "bin" || parts[1] == "sbin" || parts[1] == "games") {
-		return "payload/" + strings.Join(parts[1:], "/"), nil
+	if strings.HasPrefix(raw, "data/user/") {
+		rest := strings.TrimPrefix(raw, "data/user/")
+		if slash := strings.IndexByte(rest, '/'); slash > 0 {
+			appRest := rest[slash+1:]
+			if idx := strings.Index(appRest, "/files/usr/"); idx > 0 {
+				return appRest[idx+len("/files/usr/"):], true
+			}
+		}
 	}
-	return "payload/" + rel, nil
+	return raw, false
+}
+
+func isAndroidAppUsrRoot(raw string) bool {
+	if strings.HasPrefix(raw, "data/data/") && strings.HasSuffix(raw, "/files/usr") {
+		return strings.Count(raw, "/") == 4
+	}
+	if strings.HasPrefix(raw, "data/user/") && strings.HasSuffix(raw, "/files/usr") {
+		return strings.Count(raw, "/") == 5
+	}
+	return false
+}
+
+// mapNormalizedPayloadPath ports snowman's mapDebPayloadPath. raw must
+// already be normalized (see normalizePayloadPath) and non-empty.
+func mapNormalizedPayloadPath(raw string) (string, error) {
+	value, termuxPath := trimAndroidAppPrefix(raw)
+	if strings.HasPrefix(value, "usr/") {
+		value = strings.TrimPrefix(value, "usr/")
+	}
+	if value == "" || value == "." || value == ".." || strings.HasPrefix(value, "../") {
+		return "", fmt.Errorf("invalid Debian payload path %q", raw)
+	}
+	parts := strings.Split(value, "/")
+	switch parts[0] {
+	case "bin", "sbin", "games":
+		// Snowman INT-12: sbin and games fold into payload/bin so every
+		// binary tool is reachable as an entrypoint. A bin/foo vs
+		// sbin/foo collision is a fatal duplicate-path error in
+		// readPayload, never a silent overwrite.
+		remaining := strings.TrimPrefix(value, parts[0])
+		remaining = strings.TrimPrefix(remaining, "/")
+		if remaining == "" {
+			return "", fmt.Errorf("invalid Debian binary payload path %q", raw)
+		}
+		return "payload/bin/" + remaining, nil
+	}
+	if termuxPath {
+		return "payload/usr/" + path.Clean(value), nil
+	}
+	if strings.HasPrefix(raw, "usr/") {
+		return "payload/usr/" + path.Clean(value), nil
+	}
+	return "payload/" + path.Clean(value), nil
+}
+
+// mapPayloadDirectoryPath ports snowman's mapDebPayloadDirectoryPath.
+func mapPayloadDirectoryPath(raw string) (string, bool) {
+	if isAndroidAppUsrRoot(raw) {
+		return "payload/usr", true
+	}
+	value, _ := trimAndroidAppPrefix(raw)
+	if strings.HasPrefix(value, "usr/") {
+		value = strings.TrimPrefix(value, "usr/")
+	}
+	switch value {
+	case "bin", "sbin", "games":
+		return "payload/bin", true
+	default:
+		return "", false
+	}
+}
+
+// mapPayloadPath maps a raw data-tar path to its payload path: normalize,
+// then map. Used for hardlink targets and tests; readPayload uses the
+// split form so it can apply directory mapping.
+func mapPayloadPath(in string) (string, error) {
+	normalized, err := normalizePayloadPath(in)
+	if err != nil {
+		return "", err
+	}
+	if normalized == "" {
+		return "", fmt.Errorf("empty payload path %q", in)
+	}
+	return mapNormalizedPayloadPath(normalized)
+}
+
+// safeArchivePath ports snowman's platform.SafeArchivePath.
+func safeArchivePath(name string) bool {
+	if name == "" || strings.Contains(name, "\\") || strings.HasPrefix(name, "/") ||
+		strings.HasPrefix(name, "../") || name == ".." {
+		return false
+	}
+	clean := path.Clean(name)
+	return clean == name && !strings.HasPrefix(clean, "../")
+}
+
+// safeSymlinkTarget ports snowman's platform.SafeSymlinkTarget.
+func safeSymlinkTarget(linkName, target string) bool {
+	if target == "" || strings.Contains(target, "\\") || strings.HasPrefix(target, "/") {
+		return false
+	}
+	resolved := path.Clean(path.Join(path.Dir(linkName), target))
+	return resolved != "." && resolved != ".." && !strings.HasPrefix(resolved, "../") && safeArchivePath(resolved)
+}
+
+// normalizeSymlinkTarget ports snowman's normalizeDebSymlinkTarget:
+// absolute targets are mapped into the payload namespace, relative targets
+// are resolved against the link's original (deb) directory and mapped; the
+// mapped target is then relativised against the link's stored location.
+// StoredName is the payload path of the link; originalName its normalized
+// deb path. The result is always relative and resolves inside payload/.
+func normalizeSymlinkTarget(storedName, originalName, rawTarget string) (string, error) {
+	var mappedTarget string
+	if strings.HasPrefix(rawTarget, "/") {
+		if strings.Contains(rawTarget, "\\") {
+			return "", fmt.Errorf("invalid symlink target")
+		}
+		trimmed := strings.TrimPrefix(path.Clean(rawTarget), "/")
+		if trimmed == "" || trimmed == "." {
+			return "", fmt.Errorf("invalid symlink target")
+		}
+		target, err := mapPayloadPath(trimmed)
+		if err != nil {
+			return "", err
+		}
+		mappedTarget = target
+	} else {
+		if strings.Contains(rawTarget, "\\") || rawTarget == "" {
+			return "", fmt.Errorf("invalid symlink target")
+		}
+		resolved := path.Clean(path.Join(path.Dir(originalName), rawTarget))
+		normalized, err := normalizePayloadPath(resolved)
+		if err != nil || normalized == "" {
+			return "", fmt.Errorf("relative symlink target escapes package root")
+		}
+		mappedTarget, err = mapNormalizedPayloadPath(normalized)
+		if err != nil {
+			return "", err
+		}
+	}
+	relative, err := filepath.Rel(filepath.FromSlash(path.Dir(storedName)), filepath.FromSlash(mappedTarget))
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(relative), nil
 }
 
 func sanitizeMode(mode int64) int64 {
@@ -163,20 +373,32 @@ func readPayload(r io.Reader) (items []payloadItem, warnings int, err error) {
 		if err != nil {
 			return nil, warnings, err
 		}
-		name := hdr.Name
-		if name == "" || name == "." || name == "./" {
-			continue
-		}
-		// Reject absolute and escaping paths before any mapping.
-		if _, err := mapPayloadPath(name); err != nil {
-			// Directories that are just "./" variants were handled above;
-			// anything mapPayloadPath rejects is fatal.
-			if hdr.Typeflag == tar.TypeDir && path.Clean(strings.TrimPrefix(name, "./")) == "." {
-				continue
-			}
+		name, err := normalizePayloadPath(hdr.Name)
+		if err != nil {
 			return nil, warnings, err
 		}
-		payloadPath, _ := mapPayloadPath(name)
+		if name == "" {
+			continue
+		}
+		// Directories: try the directory mapping first (usr/bin, usr/sbin,
+		// usr/games all merge into payload/bin; the Android app usr root
+		// maps to payload/usr), then the regular file mapping.
+		var payloadPath string
+		if hdr.Typeflag == tar.TypeDir {
+			if dirPath, ok := mapPayloadDirectoryPath(name); ok {
+				payloadPath = dirPath
+			} else {
+				payloadPath, err = mapNormalizedPayloadPath(name)
+				if err != nil {
+					return nil, warnings, err
+				}
+			}
+		} else {
+			payloadPath, err = mapNormalizedPayloadPath(name)
+			if err != nil {
+				return nil, warnings, err
+			}
+		}
 
 		switch hdr.Typeflag {
 		case tar.TypeDir:
@@ -196,7 +418,11 @@ func readPayload(r io.Reader) (items []payloadItem, warnings int, err error) {
 				return nil, warnings, err
 			}
 		case tar.TypeSymlink:
-			if err := add(payloadItem{tarName: payloadPath, mode: 0o777, typeflag: tar.TypeSymlink, linkname: hdr.Linkname}); err != nil {
+			target, targetErr := normalizeSymlinkTarget(payloadPath, name, hdr.Linkname)
+			if targetErr != nil || !safeSymlinkTarget(payloadPath, target) {
+				return nil, warnings, fmt.Errorf("unsafe symlink %q -> %q", payloadPath, hdr.Linkname)
+			}
+			if err := add(payloadItem{tarName: payloadPath, mode: 0o777, typeflag: tar.TypeSymlink, linkname: target}); err != nil {
 				return nil, warnings, err
 			}
 		case tar.TypeLink:
@@ -308,7 +534,18 @@ func RepackOne(ctx context.Context, debPath string, opts RepackOptions) (*Repack
 	name := strings.TrimSpace(deb.control["package"])
 	version := strings.TrimSpace(deb.control["version"])
 	debArch := strings.TrimSpace(deb.control["architecture"])
-	goarch := debArchToGOArch(debArch)
+	// Validate identity fields before they can reach an output filename:
+	// a crafted Package/Version must never escape the output directory.
+	if err := validatePackageName(name); err != nil {
+		return nil, err
+	}
+	if err := validateVersion(version); err != nil {
+		return nil, err
+	}
+	goarch, err := debArchToGOArch(debArch)
+	if err != nil {
+		return nil, err
+	}
 	deps := parseDepends(deb.control["depends"])
 
 	license := resolveLicense(opts, debPath, name)
@@ -387,6 +624,9 @@ func RepackOne(ctx context.Context, debPath string, opts RepackOptions) (*Repack
 		return nil, err
 	}
 	filename := fmt.Sprintf("%s_%s_%s.spkg", name, version, debArch)
+	if filepath.Base(filename) != filename {
+		return nil, fmt.Errorf("invalid output filename %q", filename)
+	}
 	outPath := filepath.Join(opts.OutDir, filename)
 	if err := writeSpkg(ctx, outPath, entries); err != nil {
 		return nil, err
@@ -436,7 +676,7 @@ func addParentDirs(entries []spkgEntry) []spkgEntry {
 }
 
 // writeSpkg writes entries as a deterministic tar piped through
-// `zstd -19 -q -c` (single-threaded by default without -T). Output goes to a
+// `zstd -19 -q -c -T1` (explicitly single-threaded). Output goes to a
 // temp file in the same directory and is renamed into place.
 func writeSpkg(ctx context.Context, outPath string, entries []spkgEntry) error {
 	zstdPath, err := exec.LookPath("zstd")
@@ -451,7 +691,7 @@ func writeSpkg(ctx context.Context, outPath string, entries []spkgEntry) error {
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName) // no-op after successful rename
 
-	cmd := exec.CommandContext(ctx, zstdPath, "-19", "-q", "-c")
+	cmd := exec.CommandContext(ctx, zstdPath, "-19", "-q", "-c", "-T1")
 	cmd.Stdout = tmp
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
