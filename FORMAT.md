@@ -33,9 +33,11 @@ Rules:
 - `platform` — `android` or `linux`.
 - `architecture` — Go-style architecture (`arm64`, `amd64`) or `all`.
 - `license` — upstream license identifier from the recipe
-  (`MIT`, `GPL-3.0`, `Apache-2.0`, ...). `non-free` and proprietary
-  licenses must never appear in this repository. The converter refuses
-  such packages.
+  (`MIT`, `GPL-3.0`, `Apache-2.0`, ...). Only free-licensed packages are
+  published: `non-free` and proprietary licenses must never appear in this
+  repository. Enforcement is publisher-side — the repacker refuses
+  non-free/missing licenses before writing output. Clients record the
+  license from `package.toml` and do not enforce it.
 - `dependencies` — plain package names (no version relations in v1).
 - `entrypoints` — payload binaries exposed as commands.
 - `maintainer_scripts` — names of scripts under `maintainer/`, sorted.
@@ -91,10 +93,7 @@ SHA-256 against the index.
 
 ## Maintainer scripts
 
-Scripts are stored verbatim and **executed by the client** inside the
-package prefix (`preinst install`, `postinst configure`, `prerm remove`,
-`postrm remove`) with `PREFIX` pointing at the package payload root.
-Execution failures are reported as warnings and do not abort the install,
-matching the reality that many upstream scripts assume the original
-Termux environment. `config` and `triggers` members are recorded for
-visibility and are not executed in v1.
+Scripts are stored verbatim, recorded in package metadata
+(`maintainer_scripts`), and **never executed by the client**. Snowman
+installs declaratively; maintainer scripts (including `config` and
+`triggers`) are kept for transparency/audit only.

@@ -1,0 +1,114 @@
+name: Publish packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      deb_urls:
+        description: "One .deb URL per line"
+        required: true
+        type: string
+      license:
+        description: "Free license identifier applied to every package (e.g. MIT)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.20.x'
+      - name: Install repack tool dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd xz-utils
+      # repack/ is its own Go module (repack/go.mod); there is no root
+      # go.mod, so `go build ./repack` from the root does not work.
+      - name: Build repacker
+        run: |
+          (cd repack && go build -o "$RUNNER_TEMP/repacker" .)
+      - name: Download .deb packages
+        env:
+          DEB_URLS: ${{ inputs.deb_urls }}
+        run: |
+          mkdir -p work/debs
+          failed=0
+          count=0
+          while IFS= read -r url; do
+            url="$(printf '%s' "$url" | tr -d '\r')"
+            if [ -z "$url" ]; then
+              continue
+            fi
+            count=$((count + 1))
+            name="$(basename "$url")"
+            if ! curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "$url" -o "work/debs/$name"; then
+              echo "::error::failed to download $url"
+              failed=1
+            fi
+          done <<< "$DEB_URLS"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::no .deb URLs provided in deb_urls"
+            exit 1
+          fi
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::one or more .deb downloads failed"
+            exit 1
+          fi
+      - name: Check out publishing branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: gh-pages
+          path: site
+      - name: Repack packages and update index
+        id: repack
+        env:
+          LICENSE: ${{ inputs.license }}
+        run: |
+          rc=0
+          "$RUNNER_TEMP/repacker" -batch work/debs -license "$LICENSE" -out site/packages -index site/index.json || rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "repacker exited with rc=$rc"
+      - name: Sign index
+        env:
+          SNOWPKG_GPG_PRIVATE_KEY: ${{ secrets.SNOWPKG_GPG_PRIVATE_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p -m 700 "$GNUPGHOME"
+          if [ -z "$SNOWPKG_GPG_PRIVATE_KEY" ]; then
+            echo "::error::SNOWPKG_GPG_PRIVATE_KEY secret is not set"
+            exit 1
+          fi
+          printf '%s' "$SNOWPKG_GPG_PRIVATE_KEY" | gpg --batch --import
+          # --armor matches the published index.json.sig format
+          # (-----BEGIN PGP SIGNATURE-----), verified against gh-pages.
+          # --yes is required: site/index.json.sig already exists on gh-pages.
+          gpg --batch --yes --pinentry-mode loopback --passphrase "" --armor --detach-sign -o site/index.json.sig site/index.json
+          gpg --batch --verify site/index.json.sig site/index.json
+      - name: Publish to gh-pages
+        run: |
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to publish"
+          else
+            git commit -m "Publish repacked packages"
+            git push origin gh-pages
+          fi
+      # Successful packages are already published above; fail the job
+      # afterwards if any package failed to repack (intentional).
+      - name: Fail job if any package failed to repack
+        if: always()
+        env:
+          REPACK_RC: ${{ steps.repack.outputs.rc }}
+        run: |
+          if [ "${REPACK_RC:-1}" != "0" ]; then
+            echo "::error::repacker exited ${REPACK_RC:-<unset>} (non-zero); successful packages were published, but at least one package failed"
+            exit 1
+          fi
