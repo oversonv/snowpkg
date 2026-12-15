@@ -46,7 +46,17 @@ jobs:
             timeout: 60
           - target: android-arm64
             runs-on: ubuntu-24.04
-            host: aarch64-linux-android21
+            # API 24 = upstream Platforms/Android/android-env.sh default
+            # (ANDROID_API_LEVEL:=24, L6; CC embeds it at L46). Not 21:
+            # bionic only declares the GNU strerror_r (char* return) under
+            # __ANDROID_API__ >= 23 (NDK sysroot string.h L113-116), and
+            # Python/fileutils.c:3192-3203 takes the GNU branch on Android
+            # whenever _GNU_SOURCE is set (AC_USE_SYSTEM_EXTENSIONS,
+            # configure.ac:1130) — at API 21 it sees `int strerror_r`
+            # instead and dies with -Wint-conversion. The GNU symbol
+            # (__gnu_strerror_r) also only exists since API 23, so the
+            # triple must really target >= 23, not just declare it.
+            host: aarch64-linux-android24
             deb_arch: aarch64
             platform: android
             configure_prefix: /data/data/com.termux/files/usr
@@ -174,8 +184,9 @@ jobs:
           fi
           toolchain="$(echo "$ndk_dir"/toolchains/llvm/prebuilt/*)"
           export SYSROOT="$toolchain/sysroot"
-          # matrix.host already carries the API level (aarch64-linux-android21),
-          # so ${HOST}-clang == upstream ${triplet}${API_LEVEL}-clang.
+          # matrix.host already carries the API level (aarch64-linux-android24),
+          # so ${HOST}-clang == upstream ${triplet}${API_LEVEL}-clang
+          # (android-env.sh:46 with its default ANDROID_API_LEVEL=24).
           export CC="$toolchain/bin/${HOST}-clang"
           export CXX="$toolchain/bin/${HOST}-clang++"
           export AR="$toolchain/bin/llvm-ar"
@@ -244,7 +255,13 @@ jobs:
           set -o pipefail
           test -s dist-spkg/*.spkg
           echo "--- .spkg contents (zstd tar listing, first 20) ---"
-          zstd -d -c dist-spkg/*.spkg | tar -tf - | head -20
+          # Materialize the full listing first: piping tar into `head`
+          # closes the pipe early, tar gets SIGPIPE, and pipefail would
+          # fail the step on a healthy archive (run 49611896782, linux
+          # legs). head/wc on a regular file cannot SIGPIPE.
+          zstd -d -c dist-spkg/*.spkg | tar -tf - > "$RUNNER_TEMP/spkg-listing.txt"
+          head -20 "$RUNNER_TEMP/spkg-listing.txt"
+          wc -l "$RUNNER_TEMP/spkg-listing.txt"
       - name: Upload artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
