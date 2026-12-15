@@ -1,0 +1,163 @@
+// Command repack converts Debian .deb packages to SPKG/2 .spkg files
+// (see ../FORMAT.md). It never executes maintainer scripts.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	exitOK    = 0
+	exitFail  = 1
+	exitUsage = 2
+)
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	fs := flag.NewFlagSet("repack", flag.ContinueOnError)
+	debPath := fs.String("deb", "", "single .deb file to repack")
+	batchDir := fs.String("batch", "", "directory of .deb files to repack (batch mode)")
+	license := fs.String("license", "", "free license identifier applied to the package (fallback in batch mode)")
+	licenseMapPath := fs.String("license-map", "", "JSON file mapping package name -> license (batch mode)")
+	platform := fs.String("platform", "android", "platform: android or linux")
+	outDir := fs.String("out", "", "output directory for .spkg files")
+	indexPath := fs.String("index", "", "index.json to update with repacked packages")
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "Usage:\n")
+		fmt.Fprintf(fs.Output(), "  repack -deb PIECE.deb -license MIT [-platform android|linux] -out DIR [-index index.json]\n")
+		fmt.Fprintf(fs.Output(), "  repack -batch DIR -license-map licenses.json -out DIR [-index index.json]\n\n")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "error: unexpected arguments: %v\n", fs.Args())
+		return exitUsage
+	}
+	if *outDir == "" {
+		fmt.Fprintln(os.Stderr, "error: missing required -out flag")
+		fs.Usage()
+		return exitUsage
+	}
+	if *platform != "android" && *platform != "linux" {
+		fmt.Fprintf(os.Stderr, "error: invalid -platform %q (want android or linux)\n", *platform)
+		return exitUsage
+	}
+	if (*debPath == "") == (*batchDir == "") {
+		fmt.Fprintln(os.Stderr, "error: exactly one of -deb or -batch is required")
+		fs.Usage()
+		return exitUsage
+	}
+	if *debPath != "" && *licenseMapPath != "" {
+		fmt.Fprintln(os.Stderr, "error: -license-map is only valid with -batch")
+		return exitUsage
+	}
+	if *debPath != "" && strings.TrimSpace(*license) == "" {
+		fmt.Fprintln(os.Stderr, "error: missing required -license flag")
+		fs.Usage()
+		return exitUsage
+	}
+	if *batchDir != "" && *licenseMapPath == "" && strings.TrimSpace(*license) == "" {
+		fmt.Fprintln(os.Stderr, "error: batch mode requires -license-map or -license")
+		fs.Usage()
+		return exitUsage
+	}
+
+	var licenseMap map[string]string
+	if *licenseMapPath != "" {
+		data, err := os.ReadFile(*licenseMapPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: reading -license-map: %v\n", err)
+			return exitUsage
+		}
+		if err := json.Unmarshal(data, &licenseMap); err != nil {
+			fmt.Fprintf(os.Stderr, "error: parsing -license-map: %v\n", err)
+			return exitUsage
+		}
+		if licenseMap == nil {
+			licenseMap = map[string]string{}
+		}
+	}
+
+	opts := RepackOptions{
+		License:    *license,
+		LicenseMap: licenseMap,
+		Platform:   *platform,
+		OutDir:     *outDir,
+	}
+	ctx := context.Background()
+
+	var results []*RepackResult
+	failed := 0
+	repacked := 0
+
+	if *debPath != "" {
+		res, err := RepackOne(ctx, *debPath, opts)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %s: %v\n", *debPath, err)
+			return exitFail
+		}
+		repacked++
+		results = append(results, res)
+		reportWarnings(*debPath, res)
+		fmt.Printf("repacked %s -> %s\n", *debPath, res.Path)
+	} else {
+		entries, err := os.ReadDir(*batchDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: reading -batch dir: %v\n", err)
+			return exitUsage
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".deb") {
+				continue
+			}
+			path := filepath.Join(*batchDir, e.Name())
+			res, err := RepackOne(ctx, path, opts)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error: %s: %v\n", e.Name(), err)
+				failed++
+				continue
+			}
+			repacked++
+			results = append(results, res)
+			reportWarnings(e.Name(), res)
+		}
+		fmt.Printf("repacked %d, failed %d\n", repacked, failed)
+	}
+
+	if *indexPath != "" && len(results) > 0 {
+		idx, err := loadIndex(*indexPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return exitFail
+		}
+		for _, res := range results {
+			upsertIndex(idx, indexEntryFor(res))
+		}
+		if err := writeIndex(*indexPath, idx); err != nil {
+			fmt.Fprintf(os.Stderr, "error: writing index: %v\n", err)
+			return exitFail
+		}
+	}
+
+	if failed > 0 {
+		return exitFail
+	}
+	return exitOK
+}
+
+func reportWarnings(file string, res *RepackResult) {
+	if res.Warnings > 0 {
+		fmt.Fprintf(os.Stderr, "warning: %s: skipped %d special file(s) in data.tar\n", file, res.Warnings)
+	}
+}
