@@ -47,8 +47,10 @@ which installs declaratively.
 Publishing is manual via the **Publish packages** workflow
 (`.github/workflows/publish.yml`, `workflow_dispatch`) on GitHub:
 
-- Inputs: `deb_urls` (required, multiline — one `.deb` URL per line) and
-  `license` (required, e.g. `MIT`; applied to every package in the batch).
+- Inputs: `deb_urls` (required, multiline — one `.deb` URL per line),
+  `license` (required, e.g. `MIT`; applied to every package in the batch) and
+  `platform` (optional, `android` by default or `linux`; stamped into the
+  repacked packages via the repacker's `-platform` flag).
 - What it does: builds `repack/`, downloads the `.deb`s, batch-repacks
   them into `packages/` on the `gh-pages` branch, merges the results
   into `index.json`, detach-signs it as `index.json.sig` (armored PGP,
@@ -59,3 +61,27 @@ Publishing is manual via the **Publish packages** workflow
   signed and published even if others fail, but the job is marked failed
   if any package failed (batch continues per-package; summary
   `repacked X, failed Y`). Fix the offending input and re-run.
+
+## Building Python
+
+CPython is built from source by the **Build Python** workflow
+(`.github/workflows/build-python.yml`, `workflow_dispatch`):
+
+- Input: `python_version` (default `3.15.2`). The tarball downloaded from
+  python.org is verified against a pinned SHA-256 in the workflow
+  (`EXPECTED_SHA256`, fail-closed) — dispatching any other version fails
+  until the pin is updated for it.
+- Targets (matrix): `linux-amd64` and `linux-arm64` (native builds,
+  prefix `/usr`) and `android-arm64` (cross-built with Android NDK r27c —
+  the version pinned by CPython 3.15.2's own `Platforms/Android` — prefix
+  `/data/data/com.termux/files/usr`). Each target produces a
+  `python3.15_<version>_<arch>.deb` which is repacked into a `.spkg` with
+  license `PSF` (Python Software Foundation License): the built `.deb` and
+  `.spkg` are uploaded as workflow artifacts
+  (`python-<version>-<target>`).
+- Artifacts only (v1): nothing is published to `gh-pages`. Index entries
+  carry a single `platform` field, so mixing linux and android packages in
+  the channel needs an index-schema decision first — publishing these
+  builds through `publish.yml` is a documented follow-up.
+- The generated `.deb` has no `Depends:` field: runtime libraries (libc,
+  libssl, …) are assumed present on the target system.

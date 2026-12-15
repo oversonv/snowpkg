@@ -11,6 +11,14 @@ on:
         description: "Free license identifier applied to every package (e.g. MIT)"
         required: true
         type: string
+      platform:
+        description: "Platform stamped into repacked packages"
+        required: false
+        default: android
+        type: choice
+        options:
+          - android
+          - linux
 
 permissions:
   contents: write
@@ -73,9 +81,10 @@ jobs:
         id: repack
         env:
           LICENSE: ${{ inputs.license }}
+          PLATFORM: ${{ inputs.platform }}
         run: |
           rc=0
-          "$RUNNER_TEMP/repacker" -batch work/debs -license "$LICENSE" -out site/packages -index site/index.json || rc=$?
+          "$RUNNER_TEMP/repacker" -batch work/debs -license "$LICENSE" -platform "$PLATFORM" -out site/packages -index site/index.json || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           echo "repacker exited with rc=$rc"
       - name: Sign index

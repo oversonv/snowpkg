@@ -1,0 +1,184 @@
+name: Build Python
+
+on:
+  workflow_dispatch:
+    inputs:
+      python_version:
+        description: "CPython version to build (pinned SHA-256 below covers 3.15.2 only)"
+        required: true
+        default: "3.15.2"
+        type: string
+
+permissions:
+  contents: read
+
+# One queue per (target, version): no cancellation, runs serialize.
+concurrency:
+  group: build-python-${{ matrix.target }}-${{ inputs.python_version }}
+  cancel-in-progress: false
+
+env:
+  # SHA-256 of Python-3.15.2.tar.xz from python.org
+  # (https://www.python.org/ftp/python/3.15.2/Python-3.15.2.tar.xz),
+  # computed locally over the downloaded tarball (27960396 bytes).
+  # Fail-closed: any other python_version fails verification by design.
+  EXPECTED_SHA256: 8b5536d280142ecf6cdfe15d12a21ba1c65e300bbf7b28a8d0cdb849575797de
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            runs-on: ubuntu-24.04
+            host: x86_64-linux-gnu
+            deb_arch: amd64
+            platform: linux
+            configure_prefix: /usr
+            timeout: 60
+          - target: linux-arm64
+            runs-on: ubuntu-24.04-arm
+            host: aarch64-linux-gnu
+            deb_arch: arm64
+            platform: linux
+            configure_prefix: /usr
+            timeout: 60
+          - target: android-arm64
+            runs-on: ubuntu-24.04
+            host: aarch64-linux-android21
+            deb_arch: aarch64
+            platform: android
+            configure_prefix: /data/data/com.termux/files/usr
+            cross: true
+            timeout: 120
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.20.x'
+      # NDK r27c: Platforms/Android/android-env.sh in CPython 3.15.2 pins
+      # ndk_version=27.3.13750724 (r27c); cf. PEP 738 (NDK r27 LTS for
+      # CPython 3.14+ Android builds).
+      - name: Setup Android NDK
+        if: matrix.platform == 'android'
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: r27c
+      - name: Install build dependencies (linux)
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential zstd xz-utils \
+            libssl-dev zlib1g-dev libbz2-dev libreadline-dev \
+            libsqlite3-dev libffi-dev liblzma-dev libncurses-dev uuid-dev
+          # No tk-dev: ./configure is passed --without-tcltk (step below).
+      - name: Install packaging tools (android)
+        if: matrix.platform == 'android'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd xz-utils
+          # No other apt build deps: C headers/libs come from the NDK sysroot.
+      - name: Download and verify CPython tarball
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 \
+            "https://www.python.org/ftp/python/${PYTHON_VERSION}/Python-${PYTHON_VERSION}.tar.xz" \
+            -o "Python-${PYTHON_VERSION}.tar.xz"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "Python-${PYTHON_VERSION}.tar.xz" | sha256sum -c -
+          tar -xf "Python-${PYTHON_VERSION}.tar.xz"
+      # Static linking by default (no --enable-shared): simpler relocatable
+      # payload staged under DESTDIR below.
+      - name: Configure (native linux)
+        if: matrix.platform == 'linux'
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          CONFIGURE_PREFIX: ${{ matrix.configure_prefix }}
+        run: |
+          cd "Python-${PYTHON_VERSION}"
+          ./configure --prefix="$CONFIGURE_PREFIX" --without-tcltk
+      - name: Configure (cross android)
+        if: matrix.platform == 'android'
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          HOST: ${{ matrix.host }}
+          CONFIGURE_PREFIX: ${{ matrix.configure_prefix }}
+          NDK_PATH: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          ndk_dir="$NDK_PATH"
+          if [ -z "$ndk_dir" ]; then
+            ndk_dir="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          fi
+          if [ -z "$ndk_dir" ] || [ ! -d "$ndk_dir/toolchains/llvm/prebuilt" ]; then
+            echo "::error::Android NDK path not found (NDK_PATH='${NDK_PATH:-}')"
+            exit 1
+          fi
+          toolchain="$(echo "$ndk_dir"/toolchains/llvm/prebuilt/*)"
+          export SYSROOT="$toolchain/sysroot"
+          export CC="$toolchain/bin/${HOST}-clang"
+          export CXX="$toolchain/bin/${HOST}-clang++"
+          export AR="$toolchain/bin/llvm-ar"
+          export RANLIB="$toolchain/bin/llvm-ranlib"
+          export STRIP="$toolchain/bin/llvm-strip"
+          cd "Python-${PYTHON_VERSION}"
+          # No --with-system-ffi on android: bundled libffi is used when no
+          # system ffi is found. CFLAGS left at configure defaults.
+          ./configure --host="$HOST" --prefix="$CONFIGURE_PREFIX" --without-tcltk
+      - name: Build
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          make -C "Python-${PYTHON_VERSION}" -j"$(nproc)"
+      - name: Install into staging area
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          make -C "Python-${PYTHON_VERSION}" install DESTDIR="$GITHUB_WORKSPACE/stage"
+      # No Depends field: runtime libraries (libc, libssl, ...) are assumed
+      # present on the target system; see README "Building Python".
+      - name: Build .deb
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+        run: |
+          mkdir -p dist stage/DEBIAN
+          {
+            printf 'Package: python3.15\n'
+            printf 'Version: %s\n' "$PYTHON_VERSION"
+            printf 'Architecture: %s\n' "$DEB_ARCH"
+            printf 'Maintainer: snowpkg contributors\n'
+            printf 'Section: python\n'
+            printf 'Priority: optional\n'
+            printf 'Description: Python %s programming language\n' "$PYTHON_VERSION"
+            printf ' CPython %s, built from source by the snowpkg Build Python workflow.\n' "$PYTHON_VERSION"
+          } > stage/DEBIAN/control
+          dpkg-deb --root-owner-group --build stage "dist/python3.15_${PYTHON_VERSION}_${DEB_ARCH}.deb"
+      - name: Build repacker
+        run: |
+          (cd repack && go build -o "$RUNNER_TEMP/repacker" .)
+      # Flags verified against repack/main.go: -deb, -license, -platform, -out.
+      # License "PSF" (Python Software Foundation License, free): the
+      # repacker allowlist (repack/spkg.go validateLicense) only refuses
+      # nonfree/notfree/proprietary/unlicensed/unknown substrings.
+      - name: Repack .deb into .spkg
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          "$RUNNER_TEMP/repacker" -deb dist/*.deb -license PSF -platform "$PLATFORM" -out dist-spkg
+      - name: Smoke-verify .spkg
+        run: |
+          test -s dist-spkg/*.spkg
+          echo "--- .spkg contents (zstd tar listing, first 20) ---"
+          zstd -d -c dist-spkg/*.spkg | tar -tf - | head -20
+      - name: Upload artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: python-${{ inputs.python_version }}-${{ matrix.target }}
+          path: |
+            dist/*.deb
+            dist-spkg/*.spkg
+          if-no-files-found: error
