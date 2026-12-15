@@ -12,11 +12,6 @@ on:
 permissions:
   contents: read
 
-# One queue per (target, version): no cancellation, runs serialize.
-concurrency:
-  group: build-python-${{ matrix.target }}-${{ inputs.python_version }}
-  cancel-in-progress: false
-
 env:
   # SHA-256 of Python-3.15.2.tar.xz from python.org
   # (https://www.python.org/ftp/python/3.15.2/Python-3.15.2.tar.xz),
@@ -26,6 +21,11 @@ env:
 
 jobs:
   build:
+    # One queue per (target, version): no cancellation, runs serialize.
+    # (concurrency must live at job level to see the matrix context.)
+    concurrency:
+      group: build-python-${{ matrix.target }}-${{ inputs.python_version }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
