@@ -15,6 +15,11 @@ on:
 permissions:
   contents: write
 
+# Serialize publishes: concurrent runs would race the gh-pages push.
+concurrency:
+  group: publish-gh-pages
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
