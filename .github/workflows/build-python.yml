@@ -80,8 +80,18 @@ jobs:
         if: matrix.platform == 'android'
         run: |
           sudo apt-get update
-          sudo apt-get install -y zstd xz-utils
-          # No other apt build deps: C headers/libs come from the NDK sysroot.
+          sudo apt-get install -y build-essential pkg-config zstd xz-utils
+          # build-essential/pkg-config are for the native *build* python and
+          # the android deps prefix below; cross-compiled headers/libs
+          # themselves come from the NDK sysroot + prebuilt deps prefix.
+      - name: Validate python_version format
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          if ! [[ "$PYTHON_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::python_version '$PYTHON_VERSION' does not match ^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
       - name: Download and verify CPython tarball
         env:
           PYTHON_VERSION: ${{ inputs.python_version }}
@@ -91,6 +101,43 @@ jobs:
             -o "Python-${PYTHON_VERSION}.tar.xz"
           printf '%s  %s\n' "$EXPECTED_SHA256" "Python-${PYTHON_VERSION}.tar.xz" | sha256sum -c -
           tar -xf "Python-${PYTHON_VERSION}.tar.xz"
+      # Cross-compiling requires a native build python of the exact same
+      # major.minor (configure.ac ~=L163-177 hard-errors otherwise). Mirrors
+      # upstream Platforms/Android/__main__.py configure_build_python /
+      # make_build_python (:194-208) and build_python_path (:181-192),
+      # simplified: out-of-source build in $RUNNER_TEMP, binary at
+      # $RUNNER_TEMP/build-python-build/python.
+      - name: Build native build-python (for android cross)
+        if: matrix.platform == 'android'
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/build-python-build"
+          cd "$RUNNER_TEMP/build-python-build"
+          "$GITHUB_WORKSPACE/Python-${PYTHON_VERSION}/configure" \
+            --prefix="$RUNNER_TEMP/build-python" --without-tcltk
+          make -j"$(nproc)"
+          test -x ./python
+          ./python -c 'import sys; print("build-python:", sys.version)'
+      # Prebuilt android dependency libraries, mirroring upstream
+      # Platforms/Android/__main__.py unpack_deps (:221-238): same
+      # beeware/cpython-android-source-deps release tarballs for the host
+      # triple. Upstream HOSTS use "aarch64-linux-android" (no API suffix),
+      # hence deps_host strips the trailing API level from matrix.host.
+      - name: Download android dependency libraries
+        if: matrix.platform == 'android'
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          deps_host="$(printf '%s' "$HOST" | sed 's/[0-9]*$//')"
+          deps_prefix="$RUNNER_TEMP/android-deps"
+          mkdir -p "$deps_prefix"
+          for name_ver in bzip2-1.0.8-3 libffi-3.4.4-3 openssl-3.5.9-0 sqlite-3.53.4-0 xz-5.4.6-1 zstd-1.5.7-2; do
+            url="https://github.com/beeware/cpython-android-source-deps/releases/download/${name_ver}/${name_ver}-${deps_host}.tar.gz"
+            curl -fsSL --retry 3 --connect-timeout 15 -o "$RUNNER_TEMP/${name_ver}.tar.gz" "$url"
+            tar -xzf "$RUNNER_TEMP/${name_ver}.tar.gz" -C "$deps_prefix"
+          done
+          ls "$deps_prefix"
       # Static linking by default (no --enable-shared): simpler relocatable
       # payload staged under DESTDIR below.
       - name: Configure (native linux)
@@ -101,6 +148,14 @@ jobs:
         run: |
           cd "Python-${PYTHON_VERSION}"
           ./configure --prefix="$CONFIGURE_PREFIX" --without-tcltk
+      # Mirrors upstream Platforms/Android/__main__.py
+      # configure_host_python (:247-284): --host, --build=<runner GNU type>,
+      # --with-build-python=<built python>, --without-ensurepip,
+      # --enable-shared, --without-static-libpython, --with-openssl=<deps>.
+      # Toolchain/flag exports mirror Platforms/Android/android-env.sh
+      # (AR/AS/CC/CXX/LD/NM/RANLIB/READELF/STRIP ~L49-60, CFLAGS/LDFLAGS
+      # ~L62-75, deps PREFIX via pkg-config ~L80-89), appended to any
+      # pre-existing CFLAGS/LDFLAGS rather than clobbering them.
       - name: Configure (cross android)
         if: matrix.platform == 'android'
         env:
@@ -119,15 +174,30 @@ jobs:
           fi
           toolchain="$(echo "$ndk_dir"/toolchains/llvm/prebuilt/*)"
           export SYSROOT="$toolchain/sysroot"
+          # matrix.host already carries the API level (aarch64-linux-android21),
+          # so ${HOST}-clang == upstream ${triplet}${API_LEVEL}-clang.
           export CC="$toolchain/bin/${HOST}-clang"
           export CXX="$toolchain/bin/${HOST}-clang++"
           export AR="$toolchain/bin/llvm-ar"
+          export AS="$toolchain/bin/llvm-as"
+          export LD="$toolchain/bin/ld"
+          export NM="$toolchain/bin/llvm-nm"
           export RANLIB="$toolchain/bin/llvm-ranlib"
+          export READELF="$toolchain/bin/llvm-readelf"
           export STRIP="$toolchain/bin/llvm-strip"
+          deps_prefix="$RUNNER_TEMP/android-deps"
+          export CFLAGS="${CFLAGS:-} -D__BIONIC_NO_PAGE_SIZE_MACRO -I$deps_prefix/include"
+          export LDFLAGS="${LDFLAGS:-} -Wl,--build-id=sha1 -Wl,--no-rosegment -Wl,-z,max-page-size=16384 -Wl,--no-undefined -lm -L$deps_prefix/lib"
+          export CXXFLAGS="$CFLAGS"
+          export PKG_CONFIG="pkg-config --define-prefix"
+          export PKG_CONFIG_LIBDIR="$deps_prefix/lib/pkgconfig"
           cd "Python-${PYTHON_VERSION}"
-          # No --with-system-ffi on android: bundled libffi is used when no
-          # system ffi is found. CFLAGS left at configure defaults.
-          ./configure --host="$HOST" --prefix="$CONFIGURE_PREFIX" --without-tcltk
+          build_gnu_type="$(./config.guess)"
+          ./configure --host="$HOST" --build="$build_gnu_type" \
+            --with-build-python="$RUNNER_TEMP/build-python-build/python" \
+            --without-ensurepip --enable-shared --without-static-libpython \
+            --with-openssl="$deps_prefix" \
+            --prefix="$CONFIGURE_PREFIX" --without-tcltk
       - name: Build
         env:
           PYTHON_VERSION: ${{ inputs.python_version }}
@@ -171,6 +241,7 @@ jobs:
           "$RUNNER_TEMP/repacker" -deb dist/*.deb -license PSF -platform "$PLATFORM" -out dist-spkg
       - name: Smoke-verify .spkg
         run: |
+          set -o pipefail
           test -s dist-spkg/*.spkg
           echo "--- .spkg contents (zstd tar listing, first 20) ---"
           zstd -d -c dist-spkg/*.spkg | tar -tf - | head -20
