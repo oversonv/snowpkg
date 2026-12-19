@@ -29,11 +29,12 @@ func run(args []string) int {
 	license := fs.String("license", "", "free license identifier applied to the package (fallback in batch mode)")
 	licenseMapPath := fs.String("license-map", "", "JSON file mapping package name -> license (batch mode)")
 	platform := fs.String("platform", "android", "platform: android or linux")
+	nameOverride := fs.String("name", "", "override package name from .deb control (single-.deb mode only)")
 	outDir := fs.String("out", "", "output directory for .spkg files")
 	indexPath := fs.String("index", "", "index.json to update with repacked packages")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage:\n")
-		fmt.Fprintf(fs.Output(), "  repack -deb PIECE.deb -license MIT [-platform android|linux] -out DIR [-index index.json]\n")
+		fmt.Fprintf(fs.Output(), "  repack -deb PIECE.deb -license MIT [-platform android|linux] [-name NAME] -out DIR [-index index.json]\n")
 		fmt.Fprintf(fs.Output(), "  repack -batch DIR -license-map licenses.json -out DIR [-index index.json]\n\n")
 		fs.PrintDefaults()
 	}
@@ -61,6 +62,16 @@ func run(args []string) int {
 	if *debPath != "" && *licenseMapPath != "" {
 		fmt.Fprintln(os.Stderr, "error: -license-map is only valid with -batch")
 		return exitUsage
+	}
+	if *batchDir != "" && *nameOverride != "" {
+		fmt.Fprintln(os.Stderr, "error: -name is only valid with -deb (single-package mode)")
+		return exitUsage
+	}
+	if *nameOverride != "" {
+		if err := validatePackageName(*nameOverride); err != nil {
+			fmt.Fprintf(os.Stderr, "error: invalid -name: %v\n", err)
+			return exitUsage
+		}
 	}
 	if *debPath != "" && strings.TrimSpace(*license) == "" {
 		fmt.Fprintln(os.Stderr, "error: missing required -license flag")
@@ -90,10 +101,11 @@ func run(args []string) int {
 	}
 
 	opts := RepackOptions{
-		License:    *license,
-		LicenseMap: licenseMap,
-		Platform:   *platform,
-		OutDir:     *outDir,
+		License:      *license,
+		LicenseMap:   licenseMap,
+		Platform:     *platform,
+		OutDir:       *outDir,
+		NameOverride: *nameOverride,
 	}
 	ctx := context.Background()
 
