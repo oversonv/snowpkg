@@ -278,6 +278,15 @@ type execReader struct {
 }
 
 func (e *execReader) Close() error {
+	// tar readers stop at the zero-block end-of-archive, leaving the
+	// decompressor's record padding (and possibly its final write)
+	// unread. Closing the stdout pipe here races that write and the
+	// decompressor dies with SIGPIPE ("broken pipe") even though the
+	// parse succeeded — reproduced locally on the Termux zstd/xz
+	// binaries. Drain the bounded remainder left after tar EOF
+	// (padding is far below this cap) so the process exits cleanly,
+	// then close and wait.
+	_, _ = io.Copy(io.Discard, io.LimitReader(e.ReadCloser, 16<<20))
 	err := e.ReadCloser.Close()
 	if werr := e.cmd.Wait(); err == nil {
 		err = werr

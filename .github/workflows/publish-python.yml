@@ -1,0 +1,159 @@
+name: Publish Python
+
+# Publishes the CPython .deb builds produced by build-python.yml
+# (run artifacts) into the snowpkg channel on gh-pages, so users can run:
+#   snowman env install spkg#python#latest
+#
+# The built .debs carry Package: python3.15, but the snowman spkg loader
+# (internal/repository/apt/snowpkg.go) has no Provides/virtual-package
+# support for spkg entries and checks the archive manifest name against
+# the requested name, so packages are repacked with -name python
+# (package.toml name, index name and output filename all become
+# "python"). Entrypoints (payload/bin/python3.15, ...) are unchanged.
+#
+# Platform handling: the loader filters index entries by GOARCH only
+# (arm64/amd64/all) and rejects conflicting duplicate name#version
+# entries. linux-arm64 and android-arm64 both map to GOARCH arm64, so
+# indexing both would make index loading fail for every arm64 client.
+# Therefore this workflow indexes android-arm64 (the channel's existing
+# audience; all current packages are android) and linux-amd64, and
+# uploads the linux-arm64 .spkg file to packages/ WITHOUT an index
+# entry until the snowman loader gains platform-aware (GOOS) filtering.
+# Filenames stay distinct per target via the .deb architecture suffix
+# (python_3.15.2_aarch64.spkg / _arm64.spkg / _amd64.spkg).
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "build-python.yml run ID whose artifacts to publish"
+        required: true
+        default: "49637396211"
+        type: string
+      python_version:
+        description: "CPython version built by that run"
+        required: true
+        default: "3.15.2"
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+# Serialize with publish.yml: concurrent runs would race the gh-pages push.
+concurrency:
+  group: publish-gh-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.20.x'
+      - name: Install repack tool dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd xz-utils
+      - name: Build repacker
+        run: |
+          (cd repack && go build -o "$RUNNER_TEMP/repacker" .)
+      - name: Validate inputs
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::run_id '$RUN_ID' must be numeric"
+            exit 1
+          fi
+          if ! [[ "$PYTHON_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::python_version '$PYTHON_VERSION' does not match ^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+      - name: Download build-python artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          mkdir -p artifacts
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -D artifacts
+          for target in android-arm64 linux-arm64 linux-amd64; do
+            dir="artifacts/python-${PYTHON_VERSION}-${target}"
+            if [ ! -d "$dir" ]; then
+              echo "::error::missing artifact directory $dir"
+              exit 1
+            fi
+            find "$dir" -name '*.deb' -print
+          done
+      - name: Check out publishing branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: gh-pages
+          path: site
+      - name: Repack and index packages
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          set -eu
+          repack_deb() {
+            # $1 = artifact dir, $2 = platform, $3 = "index" or "noindex"
+            target_dir="$1"
+            deb="$(find "$target_dir" -name '*.deb' -print -quit)"
+            if [ -z "$deb" ]; then
+              echo "::error::no .deb in $target_dir"
+              exit 1
+            fi
+            echo "--- $deb (platform=$2 index=$3)"
+            if [ "$3" = "index" ]; then
+              "$RUNNER_TEMP/repacker" -deb "$deb" -license PSF -platform "$2" \
+                -name python -out site/packages -index site/index.json
+            else
+              # File published, entry deliberately omitted: see header.
+              echo "::warning::publishing $target_dir without an index entry (loader cannot distinguish linux/arm64 from android/arm64 yet)"
+              "$RUNNER_TEMP/repacker" -deb "$deb" -license PSF -platform "$2" \
+                -name python -out site/packages
+            fi
+          }
+          repack_deb "artifacts/python-${PYTHON_VERSION}-android-arm64" android index
+          repack_deb "artifacts/python-${PYTHON_VERSION}-linux-amd64" linux index
+          repack_deb "artifacts/python-${PYTHON_VERSION}-linux-arm64" linux noindex
+          ls -l site/packages/python_*.spkg
+          sha256sum site/packages/python_*.spkg
+          python3 -c '
+          import json, sys
+          idx = json.load(open("site/index.json"))
+          entries = [p for p in idx["packages"] if p["name"] == "python"]
+          for p in entries:
+              print(json.dumps(p, sort_keys=True))
+          if len(entries) != 2:
+              sys.exit(f"expected exactly 2 indexed python entries, got {len(entries)}")
+          '
+      - name: Sign index
+        env:
+          SNOWPKG_GPG_PRIVATE_KEY: ${{ secrets.SNOWPKG_GPG_PRIVATE_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p -m 700 "$GNUPGHOME"
+          if [ -z "$SNOWPKG_GPG_PRIVATE_KEY" ]; then
+            echo "::error::SNOWPKG_GPG_PRIVATE_KEY secret is not set"
+            exit 1
+          fi
+          printf '%s' "$SNOWPKG_GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --batch --yes --pinentry-mode loopback --passphrase "" --armor --detach-sign -o site/index.json.sig site/index.json
+          gpg --batch --verify site/index.json.sig site/index.json
+      - name: Publish to gh-pages
+        run: |
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to publish"
+          else
+            git commit -m "Publish python ${{ inputs.python_version }} (run ${{ inputs.run_id }})"
+            git push origin gh-pages
+          fi

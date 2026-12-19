@@ -79,9 +79,25 @@ CPython is built from source by the **Build Python** workflow
   license `PSF` (Python Software Foundation License): the built `.deb` and
   `.spkg` are uploaded as workflow artifacts
   (`python-<version>-<target>`).
-- Artifacts only (v1): nothing is published to `gh-pages`. Index entries
-  carry a single `platform` field, so mixing linux and android packages in
-  the channel needs an index-schema decision first — publishing these
-  builds through `publish.yml` is a documented follow-up.
 - The generated `.deb` has no `Depends:` field: runtime libraries (libc,
   libssl, …) are assumed present on the target system.
+
+Publishing Python is manual via the **Publish Python** workflow
+(`.github/workflows/publish-python.yml`, `workflow_dispatch`):
+
+- Inputs: `run_id` (a successful Build Python run) and `python_version`.
+  It downloads that run's artifacts with `gh run download`, repacks each
+  `.deb` with the repacker's `-name python` override (the `.deb` control
+  name is `python3.15`, but the snowman spkg loader has no
+  Provides/virtual-package support and checks the manifest name against
+  the requested name), merges the results into `index.json` on
+  `gh-pages`, signs it with `SNOWPKG_GPG_PRIVATE_KEY`, and pushes.
+- Result: `snowman env install spkg#python#latest`.
+- Platform caveat: the loader filters entries by GOARCH only and rejects
+  conflicting duplicate `name#version` entries, and both android-arm64
+  and linux-arm64 map to GOARCH `arm64`. Indexing both would break index
+  loading for every arm64 client, so the workflow indexes android-arm64
+  and linux-amd64 and uploads the linux-arm64 `.spkg` file to
+  `packages/` without an index entry until the snowman loader gains
+  platform-aware filtering. Artifact filenames remain distinct
+  (`python_<version>_aarch64.spkg` / `_arm64.spkg` / `_amd64.spkg`).

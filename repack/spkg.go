@@ -24,6 +24,13 @@ type RepackOptions struct {
 	LicenseMap map[string]string
 	Platform   string // "android" (default) or "linux"
 	OutDir     string
+	// NameOverride, when non-empty, replaces the .deb control Package
+	// name in package.toml, the output filename and the index entry.
+	// Used to publish the CPython builds (control name python3.15) as
+	// `python`, the name snowman users install (spkg#python#latest);
+	// the spkg loader has no Provides/virtual-package support, so the
+	// manifest name itself must match the requested name.
+	NameOverride string
 }
 
 // RepackResult describes a produced .spkg.
@@ -532,6 +539,9 @@ func RepackOne(ctx context.Context, debPath string, opts RepackOptions) (*Repack
 		return nil, err
 	}
 	name := strings.TrimSpace(deb.control["package"])
+	if opts.NameOverride != "" {
+		name = strings.TrimSpace(opts.NameOverride)
+	}
 	version := strings.TrimSpace(deb.control["version"])
 	debArch := strings.TrimSpace(deb.control["architecture"])
 	// Validate identity fields before they can reach an output filename:
