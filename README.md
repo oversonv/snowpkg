@@ -1,104 +1,136 @@
-# snowpkg
+<p align="center">
+  <img src="https://img.shields.io/badge/snowpkg-spkg%20channel-7c3aed?style=for-the-badge" alt="snowpkg — spkg channel">
+  <img src="https://img.shields.io/badge/SPKG%2F2-format-00ADD8?style=for-the-badge" alt="SPKG/2 format">
+  <img src="https://img.shields.io/badge/signed-index.json-format%202-2ea44f?style=for-the-badge" alt="Signed index.json, format 2">
+</p>
 
-Package channel for [Snowman](https://github.com/oversonv/snowman) on
-Bionic: signed index plus `.spkg` packages (own format, SPKG/2 —
-see [FORMAT.md](FORMAT.md)).
+<h1 align="center">❄️ snowpkg</h1>
 
-This repository is the channel. Packages are built and published by CI;
-nothing here needs to be built by end users.
+<p align="center">
+  The <code>spkg</code> channel repository for <a href="https://github.com/oversonv/snowman">Snowman</a>.<br>
+  A signed <code>.spkg</code> package channel served via GitHub Pages.
+</p>
 
-## Use it
+<p align="center">
+  <a href="#english">🇺🇸 English</a> · <a href="#русский">🇷🇺 Русский</a> ·
+  <a href="FORMAT.md">Format SPKG/2</a> · <a href="https://oversonv.github.io/snowpkg/">Channel</a>
+</p>
 
-Snow VS Code ships with this channel configured by default. On a plain
-Snowman install, add it manually:
+---
+
+<a id="english"></a>
+## 🇺🇸 English
+
+This repository is the channel — not a package manager and not software to build.
+Snowman reads it as the built-in channel named `spkg`: a signed index plus
+`.spkg` packages (the SPKG/2 format, see [FORMAT.md](FORMAT.md)).
+
+### Use
+
+On a fresh Snowman install, `spkg` is already configured — no manual step is needed:
 
 ```sh
-snowman channel install --name snowpkg --keyring snowpkg.gpg https://oversonv.github.io/snowpkg
-snowman env search snowpkg#fastfetch
-snowman env install snowpkg#fastfetch#latest
+snowman env search spkg#python
+snowman env install spkg#python#latest
 snowman env list
 ```
 
-`snowpkg.gpg` in this repository is the channel signing public key
+`python` above is just an example package in the channel; package names are
+written as `<channel>#<package>#<version|latest>`.
+
+For a custom install, add the channel manually. The channel name is `spkg`:
+
+```sh
+snowman channel install --name spkg --format spkg --keyring "$PREFIX/share/snowman/snowpkg.gpg" https://oversonv.github.io/snowpkg
+```
+
+The signing public key is [`snowpkg.gpg`](snowpkg.gpg) in this repository
 (fingerprint `76A4DEFDF813BE35`). Place it at
 `$PREFIX/share/snowman/snowpkg.gpg` on Android, or
-`~/.local/share/snowman/snowpkg.gpg` on Linux — or pass
-`--keyring <path>` to `channel install` instead.
+`~/.local/share/snowman/snowpkg.gpg` on Linux — or pass `--keyring <path>`
+with the downloaded file instead. Snowman verifies `index.json` against this
+key before trusting any package entry.
 
-## Contents
+### Contents
 
-- `index.json` + `index.json.sig` — signed channel index (format 2)
-- `packages/*.spkg` — verified packages, SHA-256 in the index
-- Serving branch: `gh-pages`
+| Path | Description |
+|---|---|
+| `index.json` + `index.json.sig` | Signed channel index, format 2 (served from the `gh-pages` branch) |
+| `packages/*.spkg` | Packages; each entry carries its SHA-256 in the index |
+| `snowpkg.gpg` | Channel signing public key, fingerprint `76A4DEFDF813BE35` |
+| [FORMAT.md](FORMAT.md) | SPKG/2 package format |
 
-## License policy
+### License & security
 
-Only free-licensed packages are published. Each index entry carries the
-upstream license identifier; copyright notices and license texts ship
-with the application (see the snow-vscode `NOTICE.md` and `licenses/`).
-License enforcement is publisher-side: the repacker refuses non-free or
-missing licenses, while clients record the license from `package.toml`
-and do not enforce it. Maintainer scripts inside packages are stored
-verbatim for transparency/audit and are never executed by Snowman,
-which installs declaratively.
+- Only free-software packages are published in this channel. Each index entry
+  carries the upstream license identifier for its package.
+- Package maintainer scripts are stored for transparency and are **never
+  executed** — Snowman installs declaratively.
 
-## Publishing
+### Links
 
-Publishing is manual via the **Publish packages** workflow
-(`.github/workflows/publish.yml`, `workflow_dispatch`) on GitHub:
+- [SPKG/2 format](FORMAT.md)
+- [Signing key](snowpkg.gpg)
+- [Channel (GitHub Pages)](https://oversonv.github.io/snowpkg/)
+- [Snowman](https://github.com/oversonv/snowman)
+- [Issues](https://github.com/oversonv/snowpkg/issues)
 
-- Inputs: `deb_urls` (required, multiline — one `.deb` URL per line),
-  `license` (required, e.g. `MIT`; applied to every package in the batch) and
-  `platform` (optional, `android` by default or `linux`; stamped into the
-  repacked packages via the repacker's `-platform` flag).
-- What it does: builds `repack/`, downloads the `.deb`s, batch-repacks
-  them into `packages/` on the `gh-pages` branch, merges the results
-  into `index.json`, detach-signs it as `index.json.sig` (armored PGP,
-  matching the format already published), and pushes `gh-pages`.
-- Required secret: `SNOWPKG_GPG_PRIVATE_KEY` — the armored channel
-  signing private key, with no passphrase.
-- Repacker exit semantics: successful packages are repacked, indexed,
-  signed and published even if others fail, but the job is marked failed
-  if any package failed (batch continues per-package; summary
-  `repacked X, failed Y`). Fix the offending input and re-run.
+---
 
-## Building Python
+<a id="русский"></a>
+## 🇷🇺 Русский
 
-CPython is built from source by the **Build Python** workflow
-(`.github/workflows/build-python.yml`, `workflow_dispatch`):
+Этот репозиторий — канал, а не пакетный менеджер и не программа для сборки.
+Snowman читает его как встроенный канал с именем `spkg`: подписанный индекс и
+пакеты `.spkg` (формат SPKG/2, см. [FORMAT.md](FORMAT.md)).
 
-- Input: `python_version` (default `3.15.2`). The tarball downloaded from
-  python.org is verified against a pinned SHA-256 in the workflow
-  (`EXPECTED_SHA256`, fail-closed) — dispatching any other version fails
-  until the pin is updated for it.
-- Targets (matrix): `linux-amd64` and `linux-arm64` (native builds,
-  prefix `/usr`) and `android-arm64` (cross-built with Android NDK r27c —
-  the version pinned by CPython 3.15.2's own `Platforms/Android` — prefix
-  `/data/data/com.termux/files/usr`). Each target produces a
-  `python3.15_<version>_<arch>.deb` which is repacked into a `.spkg` with
-  license `PSF` (Python Software Foundation License): the built `.deb` and
-  `.spkg` are uploaded as workflow artifacts
-  (`python-<version>-<target>`).
-- The generated `.deb` has no `Depends:` field: runtime libraries (libc,
-  libssl, …) are assumed present on the target system.
+### Использование
 
-Publishing Python is manual via the **Publish Python** workflow
-(`.github/workflows/publish-python.yml`, `workflow_dispatch`):
+На свежей установке Snowman канал `spkg` уже настроен — вручную ничего
+добавлять не нужно:
 
-- Inputs: `run_id` (a successful Build Python run) and `python_version`.
-  It downloads that run's artifacts with `gh run download`, repacks each
-  `.deb` with the repacker's `-name python` override (the `.deb` control
-  name is `python3.15`, but the snowman spkg loader has no
-  Provides/virtual-package support and checks the manifest name against
-  the requested name), merges the results into `index.json` on
-  `gh-pages`, signs it with `SNOWPKG_GPG_PRIVATE_KEY`, and pushes.
-- Result: `snowman env install spkg#python#latest`.
-- Platform handling: index entries carry a `platform` field
-  (`android`/`linux`, from the repacker's `-platform` flag) and the
-  snowman loader filters candidates by GOOS in addition to GOARCH, so
-  android-arm64 and linux-arm64 (both GOARCH `arm64`) coexist in the
-  index and each client selects its own build. Artifact filenames
-  remain distinct (`python_<version>_aarch64.spkg` / `_arm64.spkg` /
-  `_amd64.spkg`). Caveat: snowman binaries built before platform
-  filtering see android-arm64 and linux-arm64 as conflicting duplicates
-  and will fail to load the index on arm64 — update snowman first.
+```sh
+snowman env search spkg#python
+snowman env install spkg#python#latest
+snowman env list
+```
+
+`python` выше — просто пример пакета из канала; имена пакетов записываются как
+`<канал>#<пакет>#<версия|latest>`.
+
+Для пользовательской установки добавьте канал вручную. Имя канала — `spkg`:
+
+```sh
+snowman channel install --name spkg --format spkg --keyring "$PREFIX/share/snowman/snowpkg.gpg" https://oversonv.github.io/snowpkg
+```
+
+Публичный ключ подписи канала — [`snowpkg.gpg`](snowpkg.gpg) в этом репозитории
+(отпечаток `76A4DEFDF813BE35`). Положите его в
+`$PREFIX/share/snowman/snowpkg.gpg` на Android или в
+`~/.local/share/snowman/snowpkg.gpg` на Linux — либо укажите скачанный файл
+через `--keyring <path>`. Snowman проверяет `index.json` этим ключом, прежде
+чем доверять записям пакетов.
+
+### Содержимое
+
+| Путь | Описание |
+|---|---|
+| `index.json` + `index.json.sig` | Подписанный индекс канала, формат 2 (отдаётся с ветки `gh-pages`) |
+| `packages/*.spkg` | Пакеты; у каждой записи свой SHA-256 в индексе |
+| `snowpkg.gpg` | Публичный ключ подписи канала, отпечаток `76A4DEFDF813BE35` |
+| [FORMAT.md](FORMAT.md) | Формат пакета SPKG/2 |
+
+### Лицензия и безопасность
+
+- В этом канале публикуются только пакеты свободного ПО. У каждой записи
+  индекса указан идентификатор лицензии исходного пакета.
+- Maintainer-скрипты пакетов хранятся для прозрачности и **никогда не
+  исполняются** — Snowman устанавливает пакеты декларативно.
+
+### Ссылки
+
+- [Формат SPKG/2](FORMAT.md)
+- [Ключ подписи](snowpkg.gpg)
+- [Канал (GitHub Pages)](https://oversonv.github.io/snowpkg/)
+- [Snowman](https://github.com/oversonv/snowman)
+- [Проблемы и предложения](https://github.com/oversonv/snowpkg/issues)
