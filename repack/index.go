@@ -17,9 +17,13 @@ type Index struct {
 
 // IndexPackage is one channel entry, fields per FORMAT.md.
 type IndexPackage struct {
-	Name              string   `json:"name"`
-	Version           string   `json:"version"`
-	Architecture      string   `json:"architecture"`
+	Name         string `json:"name"`
+	Version      string `json:"version"`
+	Architecture string `json:"architecture"`
+	// Platform is the GOOS (android/linux) the .spkg was built for,
+	// mirroring package.toml. omitempty keeps legacy entries loaded
+	// from an old index (no platform field) unchanged until repacked.
+	Platform          string   `json:"platform,omitempty"`
 	License           string   `json:"license"`
 	Filename          string   `json:"filename"`
 	SHA256            string   `json:"sha256"`
@@ -74,8 +78,9 @@ func normalizeIndex(idx *Index) {
 	}
 }
 
-// upsertIndex replaces the entry with the same (name, version, architecture)
-// or appends, then sorts packages by (name, version, architecture).
+// upsertIndex replaces the entry with the same (name, version, architecture,
+// platform) or appends, then sorts packages by that key. Including platform
+// lets android/arm64 and linux/arm64 entries coexist in one index.
 func upsertIndex(idx *Index, entry IndexPackage) {
 	normalizeIndex(idx)
 	if entry.Dependencies == nil {
@@ -88,7 +93,7 @@ func upsertIndex(idx *Index, entry IndexPackage) {
 		entry.MaintainerScripts = []string{}
 	}
 	for i, p := range idx.Packages {
-		if p.Name == entry.Name && p.Version == entry.Version && p.Architecture == entry.Architecture {
+		if p.Name == entry.Name && p.Version == entry.Version && p.Architecture == entry.Architecture && p.Platform == entry.Platform {
 			idx.Packages[i] = entry
 			sortIndex(idx)
 			return
@@ -107,7 +112,10 @@ func sortIndex(idx *Index) {
 		if a.Version != b.Version {
 			return a.Version < b.Version
 		}
-		return a.Architecture < b.Architecture
+		if a.Architecture != b.Architecture {
+			return a.Architecture < b.Architecture
+		}
+		return a.Platform < b.Platform
 	})
 }
 
@@ -152,6 +160,7 @@ func indexEntryFor(r *RepackResult) IndexPackage {
 		Name:              r.Name,
 		Version:           r.Version,
 		Architecture:      r.GOArch,
+		Platform:          r.Platform,
 		License:           r.License,
 		Filename:          "packages/" + r.Filename,
 		SHA256:            r.SHA256,

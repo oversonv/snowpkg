@@ -93,11 +93,12 @@ Publishing Python is manual via the **Publish Python** workflow
   the requested name), merges the results into `index.json` on
   `gh-pages`, signs it with `SNOWPKG_GPG_PRIVATE_KEY`, and pushes.
 - Result: `snowman env install spkg#python#latest`.
-- Platform caveat: the loader filters entries by GOARCH only and rejects
-  conflicting duplicate `name#version` entries, and both android-arm64
-  and linux-arm64 map to GOARCH `arm64`. Indexing both would break index
-  loading for every arm64 client, so the workflow indexes android-arm64
-  and linux-amd64 and uploads the linux-arm64 `.spkg` file to
-  `packages/` without an index entry until the snowman loader gains
-  platform-aware filtering. Artifact filenames remain distinct
-  (`python_<version>_aarch64.spkg` / `_arm64.spkg` / `_amd64.spkg`).
+- Platform handling: index entries carry a `platform` field
+  (`android`/`linux`, from the repacker's `-platform` flag) and the
+  snowman loader filters candidates by GOOS in addition to GOARCH, so
+  android-arm64 and linux-arm64 (both GOARCH `arm64`) coexist in the
+  index and each client selects its own build. Artifact filenames
+  remain distinct (`python_<version>_aarch64.spkg` / `_arm64.spkg` /
+  `_amd64.spkg`). Caveat: snowman binaries built before platform
+  filtering see android-arm64 and linux-arm64 as conflicting duplicates
+  and will fail to load the index on arm64 — update snowman first.

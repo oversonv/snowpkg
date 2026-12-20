@@ -11,16 +11,15 @@ name: Publish Python
 # (package.toml name, index name and output filename all become
 # "python"). Entrypoints (payload/bin/python3.15, ...) are unchanged.
 #
-# Platform handling: the loader filters index entries by GOARCH only
-# (arm64/amd64/all) and rejects conflicting duplicate name#version
-# entries. linux-arm64 and android-arm64 both map to GOARCH arm64, so
-# indexing both would make index loading fail for every arm64 client.
-# Therefore this workflow indexes android-arm64 (the channel's existing
-# audience; all current packages are android) and linux-amd64, and
-# uploads the linux-arm64 .spkg file to packages/ WITHOUT an index
-# entry until the snowman loader gains platform-aware (GOOS) filtering.
-# Filenames stay distinct per target via the .deb architecture suffix
-# (python_3.15.2_aarch64.spkg / _arm64.spkg / _amd64.spkg).
+# Platform handling: index entries now carry a `platform` field
+# (android/linux, from the repacker's -platform flag) and the snowman
+# loader filters candidates by GOOS as well as GOARCH, so android-arm64
+# and linux-arm64 (both GOARCH arm64) coexist in the index. All three
+# targets are indexed. Filenames stay distinct per target via the .deb
+# architecture suffix (python_3.15.2_aarch64.spkg / _arm64.spkg /
+# _amd64.spkg). Note: snowman binaries built before platform filtering
+# will still see a conflicting duplicate for python on arm64 — users
+# must update snowman before this republishes (see README).
 
 on:
   workflow_dispatch:
@@ -100,37 +99,43 @@ jobs:
         run: |
           set -eu
           repack_deb() {
-            # $1 = artifact dir, $2 = platform, $3 = "index" or "noindex"
+            # $1 = artifact dir, $2 = platform (android or linux)
             target_dir="$1"
             deb="$(find "$target_dir" -name '*.deb' -print -quit)"
             if [ -z "$deb" ]; then
               echo "::error::no .deb in $target_dir"
               exit 1
             fi
-            echo "--- $deb (platform=$2 index=$3)"
-            if [ "$3" = "index" ]; then
-              "$RUNNER_TEMP/repacker" -deb "$deb" -license PSF -platform "$2" \
-                -name python -out site/packages -index site/index.json
-            else
-              # File published, entry deliberately omitted: see header.
-              echo "::warning::publishing $target_dir without an index entry (loader cannot distinguish linux/arm64 from android/arm64 yet)"
-              "$RUNNER_TEMP/repacker" -deb "$deb" -license PSF -platform "$2" \
-                -name python -out site/packages
-            fi
+            echo "--- $deb (platform=$2)"
+            "$RUNNER_TEMP/repacker" -deb "$deb" -license PSF -platform "$2" \
+              -name python -out site/packages -index site/index.json
           }
-          repack_deb "artifacts/python-${PYTHON_VERSION}-android-arm64" android index
-          repack_deb "artifacts/python-${PYTHON_VERSION}-linux-amd64" linux index
-          repack_deb "artifacts/python-${PYTHON_VERSION}-linux-arm64" linux noindex
+          repack_deb "artifacts/python-${PYTHON_VERSION}-android-arm64" android
+          repack_deb "artifacts/python-${PYTHON_VERSION}-linux-amd64" linux
+          repack_deb "artifacts/python-${PYTHON_VERSION}-linux-arm64" linux
           ls -l site/packages/python_*.spkg
           sha256sum site/packages/python_*.spkg
           python3 -c '
-          import json, sys
+          import json, os, sys
+          ver = os.environ["PYTHON_VERSION"]
           idx = json.load(open("site/index.json"))
           entries = [p for p in idx["packages"] if p["name"] == "python"]
           for p in entries:
               print(json.dumps(p, sort_keys=True))
-          if len(entries) != 2:
-              sys.exit(f"expected exactly 2 indexed python entries, got {len(entries)}")
+          if len(entries) != 3:
+              sys.exit(f"expected exactly 3 indexed python entries, got {len(entries)}")
+          by_key = {(p["architecture"], p.get("platform")): p for p in entries}
+          want = {
+              ("arm64", "android"): f"packages/python_{ver}_aarch64.spkg",
+              ("arm64", "linux"): f"packages/python_{ver}_arm64.spkg",
+              ("amd64", "linux"): f"packages/python_{ver}_amd64.spkg",
+          }
+          if set(by_key) != set(want):
+              sys.exit(f"python (arch, platform) keys {sorted(by_key)} != expected {sorted(want)}")
+          for key, filename in want.items():
+              got = by_key[key]["filename"]
+              if got != filename:
+                  sys.exit(f"{key}: filename {got} != {filename}")
           '
       - name: Sign index
         env:
