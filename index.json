@@ -431,6 +431,7 @@
       "name": "python",
       "version": "3.15.2",
       "architecture": "amd64",
+      "platform": "linux",
       "license": "PSF",
       "filename": "packages/python_3.15.2_amd64.spkg",
       "sha256": "d4cdf3e19eea2428c7ad8d52bd3738bce5311a376ae8d49fd101233a2349bcc8",
@@ -450,6 +451,7 @@
       "name": "python",
       "version": "3.15.2",
       "architecture": "arm64",
+      "platform": "android",
       "license": "PSF",
       "filename": "packages/python_3.15.2_aarch64.spkg",
       "sha256": "4d49f2493f5bbb060d74d24c1f87e2c5ac34cd0cfa79f666bd95d7c9c6a05b85",
@@ -457,6 +459,26 @@
       "dependencies": [],
       "entrypoints": [
         "payload/bin/idle3.15",
+        "payload/bin/pydoc3.15",
+        "payload/bin/python3.15",
+        "payload/bin/python3.15-config"
+      ],
+      "maintainer_scripts": []
+    },
+    {
+      "name": "python",
+      "version": "3.15.2",
+      "architecture": "arm64",
+      "platform": "linux",
+      "license": "PSF",
+      "filename": "packages/python_3.15.2_arm64.spkg",
+      "sha256": "e4268934fc6eafea0a6ac14208a23cbb4b03136b17737c64f8de1c6df56541cf",
+      "size": 77778296,
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/idle3.15",
+        "payload/bin/pip3",
+        "payload/bin/pip3.15",
         "payload/bin/pydoc3.15",
         "payload/bin/python3.15",
         "payload/bin/python3.15-config"
