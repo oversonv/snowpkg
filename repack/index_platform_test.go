@@ -68,6 +68,38 @@ func TestUpsertIndexPlatformCoexistence(t *testing.T) {
 	}
 }
 
+// A legacy entry without platform is migrated (replaced) by the first
+// platformed upsert for its (name, version, architecture); the other
+// platform then appends — no duplicates.
+func TestUpsertIndexMigratesLegacyEntry(t *testing.T) {
+	idx := &Index{Format: 2, Channel: "snowpkg", Packages: []IndexPackage{
+		{Name: "python", Version: "3.15.2", Architecture: "arm64", SHA256: "legacy"},
+		{Name: "python", Version: "3.15.2", Architecture: "amd64", SHA256: "legacy64"},
+	}}
+	upsertIndex(idx, IndexPackage{Name: "python", Version: "3.15.2", Architecture: "arm64", Platform: "android", SHA256: "aaa"})
+	upsertIndex(idx, IndexPackage{Name: "python", Version: "3.15.2", Architecture: "arm64", Platform: "linux", SHA256: "bbb"})
+	upsertIndex(idx, IndexPackage{Name: "python", Version: "3.15.2", Architecture: "amd64", Platform: "linux", SHA256: "ccc"})
+	if len(idx.Packages) != 3 {
+		t.Fatalf("want 3 entries after migration, got %+v", idx.Packages)
+	}
+	for _, p := range idx.Packages {
+		if p.Platform == "" {
+			t.Errorf("legacy entry survived migration: %+v", p)
+		}
+	}
+	// Re-upserting linux/arm64 replaces only itself.
+	upsertIndex(idx, IndexPackage{Name: "python", Version: "3.15.2", Architecture: "arm64", Platform: "linux", SHA256: "ddd"})
+	linuxArm := -1
+	for i, p := range idx.Packages {
+		if p.Architecture == "arm64" && p.Platform == "linux" {
+			linuxArm = i
+		}
+	}
+	if len(idx.Packages) != 3 || linuxArm < 0 || idx.Packages[linuxArm].SHA256 != "ddd" {
+		t.Fatalf("linux/arm64 upsert wrong: %+v", idx.Packages)
+	}
+}
+
 // RepackOne stamps the -platform value onto the result (and hence the
 // index entry), for both platforms.
 func TestRepackResultCarriesPlatform(t *testing.T) {

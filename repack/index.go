@@ -81,6 +81,10 @@ func normalizeIndex(idx *Index) {
 // upsertIndex replaces the entry with the same (name, version, architecture,
 // platform) or appends, then sorts packages by that key. Including platform
 // lets android/arm64 and linux/arm64 entries coexist in one index.
+// Migration: if no exact-platform entry exists but a legacy entry with the
+// same (name, version, architecture) and no platform does, the new
+// platformed entry replaces it (the legacy slot migrates to the first
+// platformed build; other platforms then append).
 func upsertIndex(idx *Index, entry IndexPackage) {
 	normalizeIndex(idx)
 	if entry.Dependencies == nil {
@@ -92,12 +96,23 @@ func upsertIndex(idx *Index, entry IndexPackage) {
 	if entry.MaintainerScripts == nil {
 		entry.MaintainerScripts = []string{}
 	}
+	legacy := -1
 	for i, p := range idx.Packages {
-		if p.Name == entry.Name && p.Version == entry.Version && p.Architecture == entry.Architecture && p.Platform == entry.Platform {
-			idx.Packages[i] = entry
-			sortIndex(idx)
-			return
+		if p.Name == entry.Name && p.Version == entry.Version && p.Architecture == entry.Architecture {
+			if p.Platform == entry.Platform {
+				idx.Packages[i] = entry
+				sortIndex(idx)
+				return
+			}
+			if p.Platform == "" && legacy < 0 {
+				legacy = i
+			}
 		}
+	}
+	if legacy >= 0 && entry.Platform != "" {
+		idx.Packages[legacy] = entry
+		sortIndex(idx)
+		return
 	}
 	idx.Packages = append(idx.Packages, entry)
 	sortIndex(idx)
