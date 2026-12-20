@@ -39,6 +39,7 @@ type RepackResult struct {
 	Version      string
 	DebArch      string // as in deb control (aarch64/x86_64/all)
 	GOArch       string // arm64/amd64/all
+	Platform     string // GOOS stamped in package.toml: android or linux
 	License      string
 	Filename     string // output base name
 	Path         string // full output path
@@ -655,7 +656,7 @@ func RepackOne(ctx context.Context, debPath string, opts RepackOptions) (*Repack
 	}
 
 	return &RepackResult{
-		Name: name, Version: version, DebArch: debArch, GOArch: goarch,
+		Name: name, Version: version, DebArch: debArch, GOArch: goarch, Platform: platform,
 		License: license, Filename: filename, Path: outPath,
 		SHA256: hex.EncodeToString(h.Sum(nil)), Size: size,
 		Dependencies: deps, Entrypoints: entrypoints, Scripts: scripts,

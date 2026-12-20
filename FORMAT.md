@@ -74,6 +74,7 @@ The channel root serves `index.json`:
       "name": "fastfetch",
       "version": "1.8.0",
       "architecture": "arm64",
+      "platform": "android",
       "license": "MIT",
       "filename": "packages/fastfetch_1.8.0_aarch64.spkg",
       "sha256": "…",
@@ -85,6 +86,11 @@ The channel root serves `index.json`:
   ]
 }
 ```
+
+`platform` is the GOOS the package was built for (`android` or `linux`),
+mirroring `package.toml`. It disambiguates builds that share a GOARCH
+(e.g. android/arm64 vs linux/arm64). Clients should treat an absent
+`platform` as matching any runtime (legacy indexes).
 
 `index.json.sig` is a detached PGP signature over the exact bytes of
 `index.json`. Clients must verify the signature with the channel keyring
