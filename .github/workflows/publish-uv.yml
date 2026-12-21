@@ -1,0 +1,152 @@
+name: Publish uv
+
+on:
+  workflow_dispatch:
+    inputs:
+      uv_version:
+        description: "uv version to publish (must exist in Astral releases and Termux index)"
+        required: true
+        default: "0.14.0"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-gh-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.20.x'
+      - name: Install repack tool dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd xz-utils
+      - name: Build repacker
+        run: |
+          (cd repack && go build -o "$RUNNER_TEMP/repacker" .)
+      - name: Validate input
+        env:
+          UV_VERSION: ${{ inputs.uv_version }}
+        run: |
+          if ! [[ "$UV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::uv_version '$UV_VERSION' does not match ^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+      - name: Download and verify Astral linux artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UV_VERSION: ${{ inputs.uv_version }}
+        run: |
+          set -eu
+          mkdir -p work
+          base="https://github.com/astral-sh/uv/releases/download/${UV_VERSION}"
+          for arch in x86_64 aarch64; do
+            f="uv-${arch}-unknown-linux-musl.tar.gz"
+            curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "$base/$f" -o "work/$f"
+            curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 "$base/$f.sha256" -o "work/$f.sha256"
+            (cd work && sha256sum -c "$f.sha256")
+          done
+          gh attestation verify work/uv-x86_64-unknown-linux-musl.tar.gz --repo astral-sh/uv
+          gh attestation verify work/uv-aarch64-unknown-linux-musl.tar.gz --repo astral-sh/uv
+      - name: Download and verify Termux android artifact
+        env:
+          UV_VERSION: ${{ inputs.uv_version }}
+        run: |
+          set -eu
+          mkdir -p work
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" -o work/Packages
+          stanza="$(awk -v ver="$UV_VERSION" 'BEGIN{RS="\n\n"} $0 ~ ("\nVersion: " ver "\n") && /^Package: uv\n/ {print}' work/Packages)"
+          if [ -z "$stanza" ]; then
+            echo "::error::no uv $UV_VERSION stanza in Termux Packages index"
+            exit 1
+          fi
+          deb_sha="$(printf '%s\n' "$stanza" | sed -n 's/^SHA256: //p')"
+          deb_size="$(printf '%s\n' "$stanza" | sed -n 's/^Size: //p')"
+          deb_file="$(printf '%s\n' "$stanza" | sed -n 's/^Filename: //p')"
+          if [ -z "$deb_sha" ] || [ -z "$deb_size" ] || [ -z "$deb_file" ]; then
+            echo "::error::Termux stanza missing SHA256, Size or Filename"
+            exit 1
+          fi
+          deb_name="uv_${UV_VERSION}_aarch64.deb"
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/$deb_file" -o "work/$deb_name"
+          actual_sha="$(sha256sum "work/$deb_name" | awk '{print $1}')"
+          actual_size="$(stat -c %s "work/$deb_name")"
+          if [ "$actual_sha" != "$deb_sha" ]; then
+            echo "::error::deb sha256 $actual_sha != Packages $deb_sha"
+            exit 1
+          fi
+          if [ "$actual_size" != "$deb_size" ]; then
+            echo "::error::deb size $actual_size != Packages $deb_size"
+            exit 1
+          fi
+          echo "verified $deb_name sha256=$actual_sha size=$actual_size"
+      - name: Check out publishing branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: gh-pages
+          path: site
+      - name: Repack and index packages
+        env:
+          UV_VERSION: ${{ inputs.uv_version }}
+        run: |
+          set -eu
+          lic="Apache-2.0 OR MIT"
+          "$RUNNER_TEMP/repacker" -targz "work/uv-x86_64-unknown-linux-musl.tar.gz" -name uv -version "$UV_VERSION" -arch amd64 -platform linux -license "$lic" -out site/packages -index site/index.json
+          "$RUNNER_TEMP/repacker" -targz "work/uv-aarch64-unknown-linux-musl.tar.gz" -name uv -version "$UV_VERSION" -arch arm64 -platform linux -license "$lic" -out site/packages -index site/index.json
+          "$RUNNER_TEMP/repacker" -deb "work/uv_${UV_VERSION}_aarch64.deb" -license "$lic" -platform android -out site/packages -index site/index.json
+          ls -l site/packages/uv_*.spkg
+          sha256sum site/packages/uv_*.spkg
+          python3 -c '
+          import json, os, sys
+          ver = os.environ["UV_VERSION"]
+          idx = json.load(open("site/index.json"))
+          entries = [p for p in idx["packages"] if p["name"] == "uv" and p["version"] == ver]
+          for p in entries:
+              print(json.dumps(p, sort_keys=True))
+          if len(entries) != 3:
+              sys.exit(f"expected exactly 3 indexed uv {ver} entries, got {len(entries)}")
+          by_key = {(p["architecture"], p.get("platform")): p for p in entries}
+          want = {
+              ("arm64", "android"): f"packages/uv_{ver}_aarch64.spkg",
+              ("arm64", "linux"): f"packages/uv_{ver}_arm64.spkg",
+              ("amd64", "linux"): f"packages/uv_{ver}_amd64.spkg",
+          }
+          if set(by_key) != set(want):
+              sys.exit(f"uv (arch, platform) keys {sorted(by_key)} != expected {sorted(want)}")
+          for key, filename in want.items():
+              got = by_key[key]["filename"]
+              if got != filename:
+                  sys.exit(f"{key}: filename {got} != {filename}")
+          '
+      - name: Sign index
+        env:
+          SNOWPKG_GPG_PRIVATE_KEY: ${{ secrets.SNOWPKG_GPG_PRIVATE_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p -m 700 "$GNUPGHOME"
+          if [ -z "$SNOWPKG_GPG_PRIVATE_KEY" ]; then
+            echo "::error::SNOWPKG_GPG_PRIVATE_KEY secret is not set"
+            exit 1
+          fi
+          printf '%s' "$SNOWPKG_GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --batch --yes --pinentry-mode loopback --passphrase "" --armor --detach-sign -o site/index.json.sig site/index.json
+          gpg --batch --verify site/index.json.sig site/index.json
+      - name: Publish to gh-pages
+        run: |
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to publish"
+          else
+            git commit -m "Publish uv ${{ inputs.uv_version }}"
+            git push origin gh-pages
+          fi
