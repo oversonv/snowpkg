@@ -528,6 +528,56 @@
         "payload/bin/sabnzbd"
       ],
       "maintainer_scripts": []
+    },
+    {
+      "name": "uv",
+      "version": "0.14.0",
+      "architecture": "amd64",
+      "platform": "linux",
+      "license": "Apache-2.0 OR MIT",
+      "filename": "packages/uv_0.14.0_amd64.spkg",
+      "sha256": "9f129bbd39a1ee01d06be0c122d5af85bc06afd3d56c42732349079d0794eb14",
+      "size": 13857135,
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/uv",
+        "payload/bin/uvx"
+      ],
+      "maintainer_scripts": []
+    },
+    {
+      "name": "uv",
+      "version": "0.14.0",
+      "architecture": "arm64",
+      "platform": "android",
+      "license": "Apache-2.0 OR MIT",
+      "filename": "packages/uv_0.14.0_aarch64.spkg",
+      "sha256": "e4384be8afa099f4f2d8c5eaf52119d509961bea417a209d70eadf91c62a73a5",
+      "size": 12261679,
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/uv",
+        "payload/bin/uvx"
+      ],
+      "maintainer_scripts": [
+        "postinst"
+      ]
+    },
+    {
+      "name": "uv",
+      "version": "0.14.0",
+      "architecture": "arm64",
+      "platform": "linux",
+      "license": "Apache-2.0 OR MIT",
+      "filename": "packages/uv_0.14.0_arm64.spkg",
+      "sha256": "a34cdd529bee01f3efa34bfb816893b12a61c31f82c6d51b34cd06a0122243d8",
+      "size": 12962792,
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/uv",
+        "payload/bin/uvx"
+      ],
+      "maintainer_scripts": []
     }
   ]
 }
