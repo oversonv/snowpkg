@@ -27,7 +27,7 @@ jobs:
       - name: Install repack tool dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y zstd xz-utils
+          sudo apt-get install -y zstd xz-utils gnupg
       - name: Build repacker
         run: |
           (cd repack && go build -o "$RUNNER_TEMP/repacker" .)
@@ -58,10 +58,65 @@ jobs:
       - name: Download and verify Termux android artifact
         env:
           UV_VERSION: ${{ inputs.uv_version }}
+          TERMUX_REPO_SIGNER_FPR: CC72CF8BA7DBFA0182877D045A897D96E57CF20C
         run: |
           set -eu
           mkdir -p work
           curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" -o work/Packages
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/dists/stable/InRelease" -o work/InRelease
+          kr_stanza="$(awk 'BEGIN{RS="\n\n"} /^Package: termux-keyring\n/ {print; exit}' work/Packages)"
+          if [ -z "$kr_stanza" ]; then
+            echo "::error::no termux-keyring stanza in Termux Packages index"
+            exit 1
+          fi
+          kr_sha="$(printf '%s\n' "$kr_stanza" | sed -n 's/^SHA256: //p')"
+          kr_size="$(printf '%s\n' "$kr_stanza" | sed -n 's/^Size: //p')"
+          kr_file="$(printf '%s\n' "$kr_stanza" | sed -n 's/^Filename: //p')"
+          if [ -z "$kr_sha" ] || [ -z "$kr_size" ] || [ -z "$kr_file" ]; then
+            echo "::error::termux-keyring stanza missing SHA256, Size or Filename"
+            exit 1
+          fi
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/$kr_file" -o work/termux-keyring.deb
+          kr_actual_sha="$(sha256sum work/termux-keyring.deb | awk '{print $1}')"
+          kr_actual_size="$(stat -c %s work/termux-keyring.deb)"
+          if [ "$kr_actual_sha" != "$kr_sha" ] || [ "$kr_actual_size" != "$kr_size" ]; then
+            echo "::error::termux-keyring deb sha256/size mismatch vs Packages stanza"
+            exit 1
+          fi
+          rm -rf work/keyring-extract
+          mkdir -p work/keyring-extract
+          dpkg-deb -x work/termux-keyring.deb work/keyring-extract
+          find work/keyring-extract -type f -path '*termux-keyring*' -name '*.gpg' | sort > work/keyring-files.txt
+          if [ ! -s work/keyring-files.txt ]; then
+            echo "::error::no keyring files in termux-keyring deb"
+            exit 1
+          fi
+          : > work/termux-keyring.gpg
+          while IFS= read -r kf; do
+            cat "$kf" >> work/termux-keyring.gpg
+          done < work/keyring-files.txt
+          if ! gpgv --keyring work/termux-keyring.gpg --status-fd 3 work/InRelease 3>work/gpgv-status.txt; then
+            echo "::error::InRelease signature verification failed"
+            exit 1
+          fi
+          signer_fpr="$(awk '$2=="VALIDSIG" {print $3; exit}' work/gpgv-status.txt)"
+          if [ "$signer_fpr" != "$TERMUX_REPO_SIGNER_FPR" ]; then
+            echo "::error::InRelease signer $signer_fpr != pinned $TERMUX_REPO_SIGNER_FPR"
+            exit 1
+          fi
+          expected_pkgs_sha="$(awk '/^SHA256:/{insha=1; next} /^[^ ]+:/{insha=0} insha && $3=="main/binary-aarch64/Packages" {print $1; exit}' work/InRelease)"
+          expected_pkgs_size="$(awk '/^SHA256:/{insha=1; next} /^[^ ]+:/{insha=0} insha && $3=="main/binary-aarch64/Packages" {print $2; exit}' work/InRelease)"
+          actual_pkgs_sha="$(sha256sum work/Packages | awk '{print $1}')"
+          actual_pkgs_size="$(stat -c %s work/Packages)"
+          if [ -z "$expected_pkgs_sha" ] || [ "$actual_pkgs_sha" != "$expected_pkgs_sha" ]; then
+            echo "::error::Packages sha256 $actual_pkgs_sha != signed InRelease $expected_pkgs_sha"
+            exit 1
+          fi
+          if [ -z "$expected_pkgs_size" ] || [ "$actual_pkgs_size" != "$expected_pkgs_size" ]; then
+            echo "::error::Packages size $actual_pkgs_size != signed InRelease $expected_pkgs_size"
+            exit 1
+          fi
+          echo "verified InRelease signer=$signer_fpr Packages sha256=$actual_pkgs_sha size=$actual_pkgs_size"
           stanza="$(awk -v ver="$UV_VERSION" 'BEGIN{RS="\n\n"} $0 ~ ("\nVersion: " ver "\n") && /^Package: uv\n/ {print}' work/Packages)"
           if [ -z "$stanza" ]; then
             echo "::error::no uv $UV_VERSION stanza in Termux Packages index"
