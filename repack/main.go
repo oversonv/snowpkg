@@ -25,16 +25,21 @@ func main() {
 func run(args []string) int {
 	fs := flag.NewFlagSet("repack", flag.ContinueOnError)
 	debPath := fs.String("deb", "", "single .deb file to repack")
+	tarPath := fs.String("targz", "", "single .tar.gz file to repack (requires -name, -version and -arch)")
+	versionFlag := fs.String("version", "", "package version (tar.gz mode only)")
+	archFlag := fs.String("arch", "", "package architecture: amd64, arm64 or all (tar.gz mode only)")
+	depsFlag := fs.String("dependencies", "", "comma-separated package dependencies (tar.gz mode only)")
 	batchDir := fs.String("batch", "", "directory of .deb files to repack (batch mode)")
 	license := fs.String("license", "", "free license identifier applied to the package (fallback in batch mode)")
 	licenseMapPath := fs.String("license-map", "", "JSON file mapping package name -> license (batch mode)")
 	platform := fs.String("platform", "android", "platform: android or linux")
-	nameOverride := fs.String("name", "", "override package name from .deb control (single-.deb mode only)")
+	nameOverride := fs.String("name", "", "override package name from .deb control (single-.deb mode only); required in tar.gz mode")
 	outDir := fs.String("out", "", "output directory for .spkg files")
 	indexPath := fs.String("index", "", "index.json to update with repacked packages")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage:\n")
 		fmt.Fprintf(fs.Output(), "  repack -deb PIECE.deb -license MIT [-platform android|linux] [-name NAME] -out DIR [-index index.json]\n")
+		fmt.Fprintf(fs.Output(), "  repack -targz PIECE.tar.gz -name NAME -version VER -arch amd64|arm64 -license LICENSE [-platform linux] [-dependencies a,b] -out DIR [-index index.json]\n")
 		fmt.Fprintf(fs.Output(), "  repack -batch DIR -license-map licenses.json -out DIR [-index index.json]\n\n")
 		fs.PrintDefaults()
 	}
@@ -54,17 +59,45 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "error: invalid -platform %q (want android or linux)\n", *platform)
 		return exitUsage
 	}
-	if (*debPath == "") == (*batchDir == "") {
-		fmt.Fprintln(os.Stderr, "error: exactly one of -deb or -batch is required")
+	modes := 0
+	for _, p := range []string{*debPath, *tarPath, *batchDir} {
+		if p != "" {
+			modes++
+		}
+	}
+	if modes != 1 {
+		fmt.Fprintln(os.Stderr, "error: exactly one of -deb, -targz or -batch is required")
 		fs.Usage()
+		return exitUsage
+	}
+	if *tarPath != "" {
+		if *nameOverride == "" || *versionFlag == "" || *archFlag == "" {
+			fmt.Fprintln(os.Stderr, "error: tar.gz mode requires -name, -version and -arch")
+			fs.Usage()
+			return exitUsage
+		}
+		if err := validateVersion(*versionFlag); err != nil {
+			fmt.Fprintf(os.Stderr, "error: invalid -version: %v\n", err)
+			return exitUsage
+		}
+		if *archFlag != "amd64" && *archFlag != "arm64" && *archFlag != "all" {
+			fmt.Fprintf(os.Stderr, "error: invalid -arch %q (want amd64, arm64 or all)\n", *archFlag)
+			return exitUsage
+		}
+	} else if *versionFlag != "" || *archFlag != "" || *depsFlag != "" {
+		fmt.Fprintln(os.Stderr, "error: -version, -arch and -dependencies are only valid with -targz")
 		return exitUsage
 	}
 	if *debPath != "" && *licenseMapPath != "" {
 		fmt.Fprintln(os.Stderr, "error: -license-map is only valid with -batch")
 		return exitUsage
 	}
+	if *tarPath != "" && *licenseMapPath != "" {
+		fmt.Fprintln(os.Stderr, "error: -license-map is only valid with -batch")
+		return exitUsage
+	}
 	if *batchDir != "" && *nameOverride != "" {
-		fmt.Fprintln(os.Stderr, "error: -name is only valid with -deb (single-package mode)")
+		fmt.Fprintln(os.Stderr, "error: -name is only valid with -deb or -targz (single-package mode)")
 		return exitUsage
 	}
 	if *nameOverride != "" {
@@ -73,7 +106,7 @@ func run(args []string) int {
 			return exitUsage
 		}
 	}
-	if *debPath != "" && strings.TrimSpace(*license) == "" {
+	if (*debPath != "" || *tarPath != "") && strings.TrimSpace(*license) == "" {
 		fmt.Fprintln(os.Stderr, "error: missing required -license flag")
 		fs.Usage()
 		return exitUsage
@@ -100,12 +133,19 @@ func run(args []string) int {
 		}
 	}
 
+	var tarDeps []string
+	if *depsFlag != "" {
+		tarDeps = strings.Split(*depsFlag, ",")
+	}
 	opts := RepackOptions{
 		License:      *license,
 		LicenseMap:   licenseMap,
 		Platform:     *platform,
 		OutDir:       *outDir,
 		NameOverride: *nameOverride,
+		Version:      *versionFlag,
+		GOArch:       *archFlag,
+		Dependencies: tarDeps,
 	}
 	ctx := context.Background()
 
@@ -113,7 +153,17 @@ func run(args []string) int {
 	failed := 0
 	repacked := 0
 
-	if *debPath != "" {
+	if *tarPath != "" {
+		res, err := RepackTarGz(ctx, *tarPath, opts)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %s: %v\n", *tarPath, err)
+			return exitFail
+		}
+		repacked++
+		results = append(results, res)
+		reportWarnings(*tarPath, res)
+		fmt.Printf("repacked %s -> %s\n", *tarPath, res.Path)
+	} else if *debPath != "" {
 		res, err := RepackOne(ctx, *debPath, opts)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %s: %v\n", *debPath, err)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,6 +32,9 @@ type RepackOptions struct {
 	// the spkg loader has no Provides/virtual-package support, so the
 	// manifest name itself must match the requested name.
 	NameOverride string
+	Version      string
+	GOArch       string
+	Dependencies []string
 }
 
 // RepackResult describes a produced .spkg.
@@ -362,6 +366,37 @@ type payloadItem struct {
 // Hardlinks are materialised from already-collected regular files; special
 // files are skipped and counted in warnings.
 func readPayload(r io.Reader) (items []payloadItem, warnings int, err error) {
+	return readPayloadMode(r, false)
+}
+
+func transformTarGzName(name string, isDir bool) (string, bool) {
+	parts := strings.Split(name, "/")
+	var rest string
+	if len(parts) == 1 {
+		if isDir {
+			return "", true
+		}
+		rest = parts[0]
+	} else {
+		rest = strings.Join(parts[1:], "/")
+	}
+	if rest == "" {
+		return "", true
+	}
+	if isDir && !strings.Contains(rest, "/") {
+		return rest, false
+	}
+	if !strings.Contains(rest, "/") {
+		base := strings.ToUpper(rest)
+		if strings.HasPrefix(base, "LICENSE") || strings.HasPrefix(base, "COPYING") {
+			return "", true
+		}
+		return "bin/" + rest, false
+	}
+	return rest, false
+}
+
+func readPayloadMode(r io.Reader, tarMode bool) (items []payloadItem, warnings int, err error) {
 	tr := tar.NewReader(&countingReader{r: r, limit: maxDecompressedDataTar})
 	byPath := map[string]payloadItem{}
 
@@ -387,6 +422,14 @@ func readPayload(r io.Reader) (items []payloadItem, warnings int, err error) {
 		}
 		if name == "" {
 			continue
+		}
+		if tarMode {
+			mapped, skip := transformTarGzName(name, hdr.Typeflag == tar.TypeDir)
+			if skip {
+				_, _ = io.Copy(io.Discard, tr)
+				continue
+			}
+			name = mapped
 		}
 		// Directories: try the directory mapping first (usr/bin, usr/sbin,
 		// usr/games all merge into payload/bin; the Android app usr root
@@ -434,7 +477,19 @@ func readPayload(r io.Reader) (items []payloadItem, warnings int, err error) {
 				return nil, warnings, err
 			}
 		case tar.TypeLink:
-			target, err := mapPayloadPath(hdr.Linkname)
+			linkName := hdr.Linkname
+			if tarMode {
+				normalized, nerr := normalizePayloadPath(linkName)
+				if nerr != nil {
+					return nil, warnings, fmt.Errorf("hardlink %q: %w", name, nerr)
+				}
+				transformed, skip := transformTarGzName(normalized, false)
+				if skip {
+					return nil, warnings, fmt.Errorf("hardlink %q target %q not yet emitted", name, hdr.Linkname)
+				}
+				linkName = transformed
+			}
+			target, err := mapPayloadPath(linkName)
 			if err != nil {
 				return nil, warnings, fmt.Errorf("hardlink %q: %w", name, err)
 			}
@@ -583,6 +638,10 @@ func RepackOne(ctx context.Context, debPath string, opts RepackOptions) (*Repack
 	}
 	sort.Strings(scripts)
 
+	return writePackage(ctx, opts, platform, name, version, debArch, goarch, license, deps, deb.scripts, scripts, items, warnings)
+}
+
+func writePackage(ctx context.Context, opts RepackOptions, platform, name, version, debArch, goarch, license string, deps []string, scriptsData map[string][]byte, scripts []string, items []payloadItem, warnings int) (*RepackResult, error) {
 	entrypoints := []string{}
 	for _, it := range items {
 		if it.typeflag == tar.TypeReg && strings.HasPrefix(it.tarName, "payload/bin/") {
@@ -620,7 +679,7 @@ func RepackOne(ctx context.Context, debPath string, opts RepackOptions) (*Repack
 	}
 	for _, s := range scripts {
 		entries = append(entries, spkgEntry{
-			name: "maintainer/" + s, mode: 0o755, typeflag: tar.TypeReg, data: deb.scripts[s],
+			name: "maintainer/" + s, mode: 0o755, typeflag: tar.TypeReg, data: scriptsData[s],
 		})
 	}
 	for _, it := range items {
@@ -662,6 +721,67 @@ func RepackOne(ctx context.Context, debPath string, opts RepackOptions) (*Repack
 		Dependencies: deps, Entrypoints: entrypoints, Scripts: scripts,
 		Warnings: warnings,
 	}, nil
+}
+
+func RepackTarGz(ctx context.Context, tarPath string, opts RepackOptions) (*RepackResult, error) {
+	platform := opts.Platform
+	if platform == "" {
+		platform = "linux"
+	}
+	if platform != "android" && platform != "linux" {
+		return nil, fmt.Errorf("invalid platform %q (want android or linux)", platform)
+	}
+	if opts.OutDir == "" {
+		return nil, fmt.Errorf("missing output directory (-out)")
+	}
+	name := strings.TrimSpace(opts.NameOverride)
+	if err := validatePackageName(name); err != nil {
+		return nil, err
+	}
+	version := strings.TrimSpace(opts.Version)
+	if err := validateVersion(version); err != nil {
+		return nil, err
+	}
+	goarch := strings.TrimSpace(opts.GOArch)
+	if goarch != "amd64" && goarch != "arm64" && goarch != "all" {
+		return nil, fmt.Errorf("invalid architecture %q (want amd64, arm64 or all)", goarch)
+	}
+	license := strings.TrimSpace(opts.License)
+	if err := validateLicense(license); err != nil {
+		return nil, err
+	}
+	deps := []string{}
+	for _, d := range opts.Dependencies {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			continue
+		}
+		if err := validatePackageName(d); err != nil {
+			return nil, err
+		}
+		deps = append(deps, d)
+	}
+	f, err := os.Open(tarPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", tarPath, err)
+	}
+	items, warnings, err := readPayloadMode(gz, true)
+	closeErr := gz.Close()
+	if err != nil {
+		return nil, fmt.Errorf("%s: tar.gz: %w", tarPath, err)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("%s: decompressing tar.gz: %w", tarPath, closeErr)
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("%s: no payload files", tarPath)
+	}
+	return writePackage(ctx, opts, platform, name, version, goarch, goarch, license, deps, map[string][]byte{}, []string{}, items, warnings)
 }
 
 // addParentDirs synthesises any missing parent directory entries for tar
