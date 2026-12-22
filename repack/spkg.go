@@ -223,10 +223,49 @@ func isAndroidAppUsrRoot(raw string) bool {
 	return false
 }
 
-// mapNormalizedPayloadPath ports snowman's mapDebPayloadPath. raw must
-// already be normalized (see normalizePayloadPath) and non-empty.
+func isAndroidAppPrefixDir(raw string) bool {
+	if raw == "usr" {
+		return true
+	}
+	parts := strings.Split(raw, "/")
+	if len(parts) == 0 || parts[0] != "data" {
+		return false
+	}
+	if len(parts) == 1 {
+		return true
+	}
+	switch parts[1] {
+	case "data":
+		// data/data, data/data/<app>, data/data/<app>/files, data/data/<app>/files/usr
+		if len(parts) <= 3 {
+			return true
+		}
+		if len(parts) == 4 && parts[3] == "files" {
+			return true
+		}
+		if len(parts) == 5 && parts[3] == "files" && parts[4] == "usr" {
+			return true
+		}
+	case "user":
+		// data/user, data/user/<u>, data/user/<u>/<app>, data/user/<u>/<app>/files, data/user/<u>/<app>/files/usr
+		if len(parts) <= 4 {
+			return true
+		}
+		if len(parts) == 5 && parts[4] == "files" {
+			return true
+		}
+		if len(parts) == 6 && parts[4] == "files" && parts[5] == "usr" {
+			return true
+		}
+	}
+	return false
+}
+
+// mapNormalizedPayloadPath strips Android app prefixes and leading "usr/"
+// so SPKG/2 payload paths are always prefix-relative (payload/bin, payload/lib,
+// payload/share, payload/etc, ...). raw must already be normalized and non-empty.
 func mapNormalizedPayloadPath(raw string) (string, error) {
-	value, termuxPath := trimAndroidAppPrefix(raw)
+	value, _ := trimAndroidAppPrefix(raw)
 	if strings.HasPrefix(value, "usr/") {
 		value = strings.TrimPrefix(value, "usr/")
 	}
@@ -236,10 +275,9 @@ func mapNormalizedPayloadPath(raw string) (string, error) {
 	parts := strings.Split(value, "/")
 	switch parts[0] {
 	case "bin", "sbin", "games":
-		// Snowman INT-12: sbin and games fold into payload/bin so every
-		// binary tool is reachable as an entrypoint. A bin/foo vs
-		// sbin/foo collision is a fatal duplicate-path error in
-		// readPayload, never a silent overwrite.
+		// sbin and games fold into payload/bin so every binary tool is
+		// reachable as an entrypoint. A bin/foo vs sbin/foo collision is a
+		// fatal duplicate-path error in readPayload, never a silent overwrite.
 		remaining := strings.TrimPrefix(value, parts[0])
 		remaining = strings.TrimPrefix(remaining, "/")
 		if remaining == "" {
@@ -247,19 +285,14 @@ func mapNormalizedPayloadPath(raw string) (string, error) {
 		}
 		return "payload/bin/" + remaining, nil
 	}
-	if termuxPath {
-		return "payload/usr/" + path.Clean(value), nil
-	}
-	if strings.HasPrefix(raw, "usr/") {
-		return "payload/usr/" + path.Clean(value), nil
-	}
 	return "payload/" + path.Clean(value), nil
 }
 
-// mapPayloadDirectoryPath ports snowman's mapDebPayloadDirectoryPath.
+// mapPayloadDirectoryPath maps special directory entries into the
+// prefix-relative payload layout.
 func mapPayloadDirectoryPath(raw string) (string, bool) {
 	if isAndroidAppUsrRoot(raw) {
-		return "payload/usr", true
+		return "payload", true
 	}
 	value, _ := trimAndroidAppPrefix(raw)
 	if strings.HasPrefix(value, "usr/") {
@@ -431,11 +464,14 @@ func readPayloadMode(r io.Reader, tarMode bool) (items []payloadItem, warnings i
 			}
 			name = mapped
 		}
-		// Directories: try the directory mapping first (usr/bin, usr/sbin,
-		// usr/games all merge into payload/bin; the Android app usr root
-		// maps to payload/usr), then the regular file mapping.
+		// Directories: skip Debian "usr/" and Android app prefix wrapper
+		// directories so empty payload/data/data/... or payload/usr/ trees
+		// are never emitted; fold bin/sbin/games into payload/bin.
 		var payloadPath string
 		if hdr.Typeflag == tar.TypeDir {
+			if !tarMode && isAndroidAppPrefixDir(name) {
+				continue
+			}
 			if dirPath, ok := mapPayloadDirectoryPath(name); ok {
 				payloadPath = dirPath
 			} else {

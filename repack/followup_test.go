@@ -19,6 +19,11 @@ func TestPayloadMappingParityWithSnowman(t *testing.T) {
 	skipIfNoZstd(t)
 	dir := t.TempDir()
 	entries := []testEntry{
+		{name: "./data/", mode: 0o755, typeflag: tar.TypeDir},
+		{name: "./data/data/", mode: 0o755, typeflag: tar.TypeDir},
+		{name: "./data/data/com.termux/", mode: 0o755, typeflag: tar.TypeDir},
+		{name: "./data/data/com.termux/files/", mode: 0o755, typeflag: tar.TypeDir},
+		{name: "./data/data/com.termux/files/usr/", mode: 0o755, typeflag: tar.TypeDir},
 		{name: "./usr/sbin/tool", mode: 0o755, typeflag: tar.TypeReg, body: []byte("sbin-tool")},
 		{name: "./usr/games/game", mode: 0o755, typeflag: tar.TypeReg, body: []byte("game")},
 		{name: "./usr/bin/main", mode: 0o755, typeflag: tar.TypeReg, body: []byte("main")},
@@ -39,15 +44,15 @@ func TestPayloadMappingParityWithSnowman(t *testing.T) {
 	for _, want := range []string{
 		"payload/bin/tool", "payload/bin/game", "payload/bin/main",
 		"payload/bin/direct", "payload/bin/androidtool",
-		"payload/usr/lib/x.so", "payload/usr/lib/y.so",
-		"payload/usr/share/doc/readme",
+		"payload/lib/x.so", "payload/lib/y.so",
+		"payload/share/doc/readme",
 	} {
 		if _, ok := spkg[want]; !ok {
 			t.Errorf("missing %q (have %v)", want, keys(spkg))
 		}
 	}
 	for name := range spkg {
-		if strings.Contains(name, "data/data") || strings.Contains(name, "payload/sbin") || strings.Contains(name, "payload/games") {
+		if strings.Contains(name, "data/data") || strings.Contains(name, "payload/data") || strings.Contains(name, "payload/usr") || strings.Contains(name, "payload/sbin") || strings.Contains(name, "payload/games") {
 			t.Errorf("unmapped path leaked into spkg: %q", name)
 		}
 	}
@@ -94,10 +99,10 @@ func TestSymlinkTargetRewriting(t *testing.T) {
 	}
 	spkg := readSpkg(t, res.Path)
 	cases := map[string]string{
-		"payload/bin/x":               "hello",
-		"payload/usr/lib/link-to-lib": "liby.so",
-		"payload/bin/rel":             "../usr/lib/liby.so",
-		"payload/bin/same":            "hello",
+		"payload/bin/x":           "hello",
+		"payload/lib/link-to-lib": "liby.so",
+		"payload/bin/rel":         "../lib/liby.so",
+		"payload/bin/same":        "hello",
 	}
 	for link, wantTarget := range cases {
 		e, ok := spkg[link]
