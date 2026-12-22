@@ -552,8 +552,8 @@
       "platform": "android",
       "license": "Apache-2.0 OR MIT",
       "filename": "packages/uv_0.14.0_aarch64.spkg",
-      "sha256": "e4384be8afa099f4f2d8c5eaf52119d509961bea417a209d70eadf91c62a73a5",
-      "size": 12261679,
+      "sha256": "fcdb7ca2cecdf6a86961b2f9ff846d69aaec7927c91ff4f89e30a2b7df320e07",
+      "size": 12261732,
       "dependencies": [],
       "entrypoints": [
         "payload/bin/uv",
