@@ -454,8 +454,8 @@
       "platform": "linux",
       "license": "PSF",
       "filename": "packages/python_3.15.2_amd64.spkg",
-      "sha256": "d4cdf3e19eea2428c7ad8d52bd3738bce5311a376ae8d49fd101233a2349bcc8",
-      "size": 78315788,
+      "sha256": "65eb0bd1698f41370519d14451e45ba77540262eddcda6f89187396a6d95c0da",
+      "size": 78301867,
       "dependencies": [],
       "entrypoints": [
         "payload/bin/idle3.15",
@@ -474,8 +474,8 @@
       "platform": "android",
       "license": "PSF",
       "filename": "packages/python_3.15.2_aarch64.spkg",
-      "sha256": "4d49f2493f5bbb060d74d24c1f87e2c5ac34cd0cfa79f666bd95d7c9c6a05b85",
-      "size": 38589274,
+      "sha256": "3f743d618d3013cb4af84ea641d0a3a7f8c60ad3e1bee230528612bd5921e8be",
+      "size": 38596341,
       "dependencies": [],
       "entrypoints": [
         "payload/bin/idle3.15",
@@ -492,8 +492,8 @@
       "platform": "linux",
       "license": "PSF",
       "filename": "packages/python_3.15.2_arm64.spkg",
-      "sha256": "e4268934fc6eafea0a6ac14208a23cbb4b03136b17737c64f8de1c6df56541cf",
-      "size": 77778296,
+      "sha256": "888f45f04dc35f494e6955bd6a95cd9d93be77f92e5fbdebd11f4a92a582ad11",
+      "size": 77781849,
       "dependencies": [],
       "entrypoints": [
         "payload/bin/idle3.15",
