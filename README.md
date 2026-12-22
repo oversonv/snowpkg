@@ -41,7 +41,7 @@ written as `<channel>#<package>#<version|latest>`.
 For a custom install, add the channel manually. The channel name is `spkg`:
 
 ```sh
-snowman channel install --name spkg --format spkg --keyring "$PREFIX/share/snowman/snowpkg.gpg" https://oversonv.github.io/snowpkg
+snowman channel install --name spkg --keyring "$PREFIX/share/snowman/snowpkg.gpg" https://oversonv.github.io/snowpkg
 ```
 
 The signing public key is [`snowpkg.gpg`](snowpkg.gpg) in this repository
@@ -101,7 +101,7 @@ snowman env list
 Для пользовательской установки добавьте канал вручную. Имя канала — `spkg`:
 
 ```sh
-snowman channel install --name spkg --format spkg --keyring "$PREFIX/share/snowman/snowpkg.gpg" https://oversonv.github.io/snowpkg
+snowman channel install --name spkg --keyring "$PREFIX/share/snowman/snowpkg.gpg" https://oversonv.github.io/snowpkg
 ```
 
 Публичный ключ подписи канала — [`snowpkg.gpg`](snowpkg.gpg) в этом репозитории
