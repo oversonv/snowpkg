@@ -111,6 +111,38 @@
       "maintainer_scripts": []
     },
     {
+      "name": "golang",
+      "version": "1.27.5",
+      "architecture": "amd64",
+      "platform": "linux",
+      "license": "BSD-3-Clause",
+      "filename": "packages/golang_1.27.5_amd64.spkg",
+      "sha256": "edcb2adf31b08eca1214b769a05add0429adba6feb85aacf7187b90a61a7a97a",
+      "size": 51281873,
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/go",
+        "payload/bin/gofmt"
+      ],
+      "maintainer_scripts": []
+    },
+    {
+      "name": "golang",
+      "version": "1.27.5",
+      "architecture": "arm64",
+      "platform": "linux",
+      "license": "BSD-3-Clause",
+      "filename": "packages/golang_1.27.5_arm64.spkg",
+      "sha256": "e0f3ca1b0cf1860cd8dae22598ce31ccc99711b992365287d8804a5def4079e3",
+      "size": 48119162,
+      "dependencies": [],
+      "entrypoints": [
+        "payload/bin/go",
+        "payload/bin/gofmt"
+      ],
+      "maintainer_scripts": []
+    },
+    {
       "name": "i2pd",
       "version": "3.0.0-1",
       "architecture": "arm64",
