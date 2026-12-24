@@ -264,7 +264,7 @@ func TestHappyPath(t *testing.T) {
 		`name = "hello"`, `version = "1.0-1"`, `platform = "android"`,
 		`architecture = "arm64"`, `license = "MIT"`,
 		`dependencies = ["libc6", "libfoo", "bar"]`,
-		`entrypoints = ["payload/bin/hello", "payload/bin/hello-copy"]`,
+		`entrypoints = ["payload/bin/hello", "payload/bin/hello-copy", "payload/bin/hello-link"]`,
 		`maintainer_scripts = ["postinst"]`,
 	} {
 		if !strings.Contains(toml, want) {

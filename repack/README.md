@@ -25,7 +25,14 @@ Single package:
 
 ```sh
 repack -deb PIECE.deb -license MIT [-platform android|linux] -out DIR [-index index.json]
+repack -targz PIECE.tar.gz -name NAME -version VER -arch amd64|arm64 -license LICENSE [-platform linux] [-tree] -out DIR [-index index.json]
 ```
+
+Tarball mode strips the single top-level directory. By default root-level
+files are mapped to `payload/bin/` (single-binary archives such as uv).
+With `-tree`, the directory structure under the top level is preserved
+verbatim (`payload/bin/...`, `payload/pkg/...`, root files at the payload
+root), for full toolchain trees such as Go.
 
 Batch (every `*.deb` in a directory; failures are reported per file and do
 not stop the batch):
