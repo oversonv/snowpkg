@@ -27,7 +27,7 @@ jobs:
       - name: Install repack tool dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y zstd xz-utils gnupg qemu-user-static
+          sudo apt-get install -y zstd xz-utils gnupg qemu-user
       - name: Build repacker
         run: |
           (cd repack && go build -o "$RUNNER_TEMP/repacker" .)
