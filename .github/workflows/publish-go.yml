@@ -197,7 +197,23 @@ jobs:
           sys.exit(0 if "clang" in names else 1)
           '; then
             deb_name="$(cat work/golang-deb-name.txt)"
-            "$RUNNER_TEMP/repacker" -deb "work/$deb_name" -license "$lic" -platform android -out site/packages -index site/index.json
+            deb_version="${deb_name#golang_}"
+            deb_version="${deb_version%_aarch64.deb}"
+            publish_version="${deb_version#*:}"
+            case "$deb_version" in
+              *:*)
+                epoch="${deb_version%%:*}"
+                if ! [[ "$epoch" =~ ^[0-9]+$ ]]; then
+                  echo "::error::Termux golang version $deb_version has a non-numeric epoch"
+                  exit 1
+                fi
+                ;;
+            esac
+            if [ "$publish_version" != "$GO_VERSION" ] || [[ "$publish_version" == *:* ]]; then
+              echo "::error::Termux golang version $deb_version stripped to $publish_version != requested $GO_VERSION"
+              exit 1
+            fi
+            "$RUNNER_TEMP/repacker" -deb "work/$deb_name" -license "$lic" -platform android -version "$publish_version" -out site/packages -index site/index.json
             echo "published android golang: clang dependency present in channel index"
           else
             deb_name="$(cat work/golang-deb-name.txt)"
@@ -223,6 +239,20 @@ jobs:
           deps = [p["dependencies"] for p in linux]
           if deps != [[], []]:
               sys.exit(f"unexpected linux dependencies {deps}")
+          colon = chr(58)
+          epoch_leaks = [p for p in idx["packages"] if p["name"] == "golang" and (colon in p["version"] or colon in p["filename"])]
+          if epoch_leaks:
+              sys.exit(f"golang entries with epoch version or filename: {epoch_leaks}")
+          names = {p["name"] for p in idx["packages"]}
+          android = [p for p in idx["packages"] if p["name"] == "golang" and p.get("platform") == "android"]
+          if "clang" in names:
+              if len(android) != 1 or android[0]["version"] != ver:
+                  sys.exit(f"expected exactly 1 indexed android golang {ver} entry, got {android}")
+              want_android = "packages/golang_" + ver + "_aarch64.spkg"
+              if android[0]["filename"] != want_android:
+                  sys.exit("android filename " + android[0]["filename"] + " != expected " + want_android)
+          elif android:
+              sys.exit(f"android golang entries present while clang absent from index: {android}")
           '
       - name: Smoke test relocated linux payloads
         env:
@@ -237,10 +267,14 @@ jobs:
             tar -tf <(zstd -d -c "site/packages/golang_${GO_VERSION}_${arch}.spkg") >/dev/null
             if [ "$arch" = "amd64" ]; then
               env -u GOROOT "$dest/payload/bin/go" version
-              env -u GOROOT "$dest/payload/bin/go" env GOROOT
+              goroot="$(env -u GOROOT "$dest/payload/bin/go" env GOROOT)"
             else
               qemu-aarch64 "$dest/payload/bin/go" version
-              qemu-aarch64 "$dest/payload/bin/go" env GOROOT
+              goroot="$(qemu-aarch64 "$dest/payload/bin/go" env GOROOT)"
+            fi
+            if [ -z "$goroot" ] || [ "$goroot" = "/usr/local/go" ] || [ "$goroot" != "$dest/payload" ]; then
+              echo "::error::$arch GOROOT $goroot != relocated payload $dest/payload"
+              exit 1
             fi
             mkdir -p "$dest/hello"
             printf 'package main\nimport "fmt"\nfunc main() { fmt.Println("hello-reloc") }\n' > "$dest/hello/main.go"

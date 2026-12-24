@@ -86,6 +86,37 @@ func TestXZDataTar(t *testing.T) {
 	}
 }
 
+func TestDebVersionOverride(t *testing.T) {
+	skipIfNoZstd(t)
+	dir := t.TempDir()
+	debPath := writeDeb(t, dir, "hello.deb", buildDeb(t, testControl, nil, happyDataEntries()))
+	outDir := filepath.Join(dir, "out")
+	res, err := RepackOne(context.Background(), debPath, RepackOptions{
+		License: "MIT", Platform: "android", OutDir: outDir, Version: "1.0",
+	})
+	if err != nil {
+		t.Fatalf("RepackOne: %v", err)
+	}
+	if res.Version != "1.0" {
+		t.Errorf("res.Version = %q, want 1.0", res.Version)
+	}
+	if res.Filename != "hello_1.0_aarch64.spkg" {
+		t.Errorf("res.Filename = %q, want hello_1.0_aarch64.spkg", res.Filename)
+	}
+	if code := run([]string{"-deb", debPath, "-license", "MIT", "-version", "2.0", "-out", filepath.Join(dir, "out2")}); code != exitOK {
+		t.Errorf("run -deb -version: exit %d, want %d", code, exitOK)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "out2", "hello_2.0_aarch64.spkg")); err != nil {
+		t.Errorf("override output missing: %v", err)
+	}
+	if code := run([]string{"-deb", debPath, "-license", "MIT", "-version", "1/2", "-out", outDir}); code != exitUsage {
+		t.Errorf("run -deb -version 1/2: exit %d, want %d", code, exitUsage)
+	}
+	if code := run([]string{"-batch", dir, "-license", "MIT", "-version", "2.0", "-out", outDir}); code != exitUsage {
+		t.Errorf("run -batch -version: exit %d, want %d", code, exitUsage)
+	}
+}
+
 func TestRunExitCodes(t *testing.T) {
 	skipIfNoZstd(t)
 	dir := t.TempDir()

@@ -26,7 +26,7 @@ func run(args []string) int {
 	fs := flag.NewFlagSet("repack", flag.ContinueOnError)
 	debPath := fs.String("deb", "", "single .deb file to repack")
 	tarPath := fs.String("targz", "", "single .tar.gz file to repack (requires -name, -version and -arch)")
-	versionFlag := fs.String("version", "", "package version (tar.gz mode only)")
+	versionFlag := fs.String("version", "", "package version (tar.gz mode; optional override in single-.deb mode)")
 	archFlag := fs.String("arch", "", "package architecture: amd64, arm64 or all (tar.gz mode only)")
 	depsFlag := fs.String("dependencies", "", "comma-separated package dependencies (tar.gz mode only)")
 	treeFlag := fs.Bool("tree", false, "preserve directory tree under top-level dir in tar.gz mode (tar.gz mode only)")
@@ -39,7 +39,7 @@ func run(args []string) int {
 	indexPath := fs.String("index", "", "index.json to update with repacked packages")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage:\n")
-		fmt.Fprintf(fs.Output(), "  repack -deb PIECE.deb -license MIT [-platform android|linux] [-name NAME] -out DIR [-index index.json]\n")
+		fmt.Fprintf(fs.Output(), "  repack -deb PIECE.deb -license MIT [-platform android|linux] [-name NAME] [-version VER] -out DIR [-index index.json]\n")
 		fmt.Fprintf(fs.Output(), "  repack -targz PIECE.tar.gz -name NAME -version VER -arch amd64|arm64 -license LICENSE [-platform linux] [-dependencies a,b] [-tree] -out DIR [-index index.json]\n")
 		fmt.Fprintf(fs.Output(), "  repack -batch DIR -license-map licenses.json -out DIR [-index index.json]\n\n")
 		fs.PrintDefaults()
@@ -85,9 +85,15 @@ func run(args []string) int {
 			fmt.Fprintf(os.Stderr, "error: invalid -arch %q (want amd64, arm64 or all)\n", *archFlag)
 			return exitUsage
 		}
-	} else if *versionFlag != "" || *archFlag != "" || *depsFlag != "" || *treeFlag {
-		fmt.Fprintln(os.Stderr, "error: -version, -arch, -dependencies and -tree are only valid with -targz")
+	} else if (*versionFlag != "" && *debPath == "") || *archFlag != "" || *depsFlag != "" || *treeFlag {
+		fmt.Fprintln(os.Stderr, "error: -arch, -dependencies and -tree are only valid with -targz; -version is only valid with -targz or a single -deb")
 		return exitUsage
+	}
+	if *debPath != "" && *versionFlag != "" {
+		if err := validateVersion(*versionFlag); err != nil {
+			fmt.Fprintf(os.Stderr, "error: invalid -version: %v\n", err)
+			return exitUsage
+		}
 	}
 	if *debPath != "" && *licenseMapPath != "" {
 		fmt.Fprintln(os.Stderr, "error: -license-map is only valid with -batch")

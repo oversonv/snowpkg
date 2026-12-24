@@ -663,6 +663,9 @@ func RepackOne(ctx context.Context, debPath string, opts RepackOptions) (*Repack
 		name = strings.TrimSpace(opts.NameOverride)
 	}
 	version := strings.TrimSpace(deb.control["version"])
+	if opts.Version != "" {
+		version = strings.TrimSpace(opts.Version)
+	}
 	debArch := strings.TrimSpace(deb.control["architecture"])
 	// Validate identity fields before they can reach an output filename:
 	// a crafted Package/Version must never escape the output directory.
