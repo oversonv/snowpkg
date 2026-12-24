@@ -1,0 +1,277 @@
+name: Publish golang
+
+on:
+  workflow_dispatch:
+    inputs:
+      go_version:
+        description: "Go version to publish (must exist in go.dev/dl and Termux index)"
+        required: true
+        default: "1.27.5"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-gh-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.20.x'
+      - name: Install repack tool dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd xz-utils gnupg qemu-user-static
+      - name: Build repacker
+        run: |
+          (cd repack && go build -o "$RUNNER_TEMP/repacker" .)
+      - name: Validate input
+        env:
+          GO_VERSION: ${{ inputs.go_version }}
+        run: |
+          if ! [[ "$GO_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::go_version '$GO_VERSION' does not match ^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+      - name: Download and verify go.dev linux artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GO_VERSION: ${{ inputs.go_version }}
+        run: |
+          set -eu
+          mkdir -p work
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 "https://go.dev/dl/?mode=json&include=all" -o work/go-index.json
+          python3 -c '
+          import json, os, sys
+          ver = os.environ["GO_VERSION"]
+          data = json.load(open("work/go-index.json"))
+          rel = next((r for r in data if r.get("version") == "go" + ver), None)
+          if rel is None:
+              sys.exit(f"no go.dev release go{ver}")
+          if not rel.get("stable"):
+              sys.exit(f"go{ver} is not a stable go.dev release")
+          want = {}
+          for f in rel["files"]:
+              if f["filename"] in (f"go{ver}.linux-amd64.tar.gz", f"go{ver}.linux-arm64.tar.gz"):
+                  want[f["filename"]] = (f["sha256"], f["size"])
+          if len(want) != 2:
+              sys.exit(f"expected 2 linux archives for go{ver}, got {sorted(want)}")
+          with open("work/go-expected.txt", "w") as fh:
+              for name in sorted(want):
+                  fh.write(f"{want[name][0]}  {name}\n")
+                  fh.write(f"{name} {want[name][1]}\n")
+          '
+          while read -r sha file; do
+            curl -fsSL --retry 3 --connect-timeout 15 --max-time 900 "https://go.dev/dl/$file" -o "work/$file"
+          done < <(grep -E '^[0-9a-f]{64}  ' work/go-expected.txt)
+          (cd work && sha256sum -c <(grep -E '^[0-9a-f]{64}  ' go-expected.txt))
+          while read -r file size; do
+            actual="$(stat -c %s "work/$file")"
+            if [ "$actual" != "$size" ]; then
+              echo "::error::$file size $actual != go.dev $size"
+              exit 1
+            fi
+          done < <(grep -vE '^[0-9a-f]{64}  ' work/go-expected.txt)
+          gh attestation verify "work/go${GO_VERSION}.linux-amd64.tar.gz" --repo golang/go || echo "::warning::no GitHub attestation available for go${GO_VERSION}.linux-amd64.tar.gz; sha256 from go.dev/dl JSON is the published-author checksum"
+          gh attestation verify "work/go${GO_VERSION}.linux-arm64.tar.gz" --repo golang/go || echo "::warning::no GitHub attestation available for go${GO_VERSION}.linux-arm64.tar.gz; sha256 from go.dev/dl JSON is the published-author checksum"
+      - name: Download and verify Termux android artifact
+        env:
+          GO_VERSION: ${{ inputs.go_version }}
+          TERMUX_REPO_SIGNER_FPR: CC72CF8BA7DBFA0182877D045A897D96E57CF20C
+        run: |
+          set -eu
+          mkdir -p work
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" -o work/Packages
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/dists/stable/InRelease" -o work/InRelease
+          kr_stanza="$(awk 'BEGIN{RS="\n\n"} /^Package: termux-keyring\n/ {print; exit}' work/Packages)"
+          if [ -z "$kr_stanza" ]; then
+            echo "::error::no termux-keyring stanza in Termux Packages index"
+            exit 1
+          fi
+          kr_sha="$(printf '%s\n' "$kr_stanza" | sed -n 's/^SHA256: //p')"
+          kr_size="$(printf '%s\n' "$kr_stanza" | sed -n 's/^Size: //p')"
+          kr_file="$(printf '%s\n' "$kr_stanza" | sed -n 's/^Filename: //p')"
+          if [ -z "$kr_sha" ] || [ -z "$kr_size" ] || [ -z "$kr_file" ]; then
+            echo "::error::termux-keyring stanza missing SHA256, Size or Filename"
+            exit 1
+          fi
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/$kr_file" -o work/termux-keyring.deb
+          kr_actual_sha="$(sha256sum work/termux-keyring.deb | awk '{print $1}')"
+          kr_actual_size="$(stat -c %s work/termux-keyring.deb)"
+          if [ "$kr_actual_sha" != "$kr_sha" ] || [ "$kr_actual_size" != "$kr_size" ]; then
+            echo "::error::termux-keyring deb sha256/size mismatch vs Packages stanza"
+            exit 1
+          fi
+          rm -rf work/keyring-extract
+          mkdir -p work/keyring-extract
+          dpkg-deb -x work/termux-keyring.deb work/keyring-extract
+          find work/keyring-extract -type f -path '*termux-keyring*' -name '*.gpg' | sort > work/keyring-files.txt
+          if [ ! -s work/keyring-files.txt ]; then
+            echo "::error::no keyring files in termux-keyring deb"
+            exit 1
+          fi
+          : > work/termux-keyring.gpg
+          while IFS= read -r kf; do
+            cat "$kf" >> work/termux-keyring.gpg
+          done < work/keyring-files.txt
+          if ! gpgv --keyring "$PWD/work/termux-keyring.gpg" --status-fd 3 work/InRelease 3>work/gpgv-status.txt; then
+            echo "::error::InRelease signature verification failed"
+            exit 1
+          fi
+          signer_fpr="$(awk '$2=="VALIDSIG" {print $3; exit}' work/gpgv-status.txt)"
+          if [ "$signer_fpr" != "$TERMUX_REPO_SIGNER_FPR" ]; then
+            echo "::error::InRelease signer $signer_fpr != pinned $TERMUX_REPO_SIGNER_FPR"
+            exit 1
+          fi
+          expected_pkgs_sha="$(awk '/^SHA256:/{insha=1; next} /^[^ ]+:/{insha=0} insha && $3=="main/binary-aarch64/Packages" {print $1; exit}' work/InRelease)"
+          expected_pkgs_size="$(awk '/^SHA256:/{insha=1; next} /^[^ ]+:/{insha=0} insha && $3=="main/binary-aarch64/Packages" {print $2; exit}' work/InRelease)"
+          actual_pkgs_sha="$(sha256sum work/Packages | awk '{print $1}')"
+          actual_pkgs_size="$(stat -c %s work/Packages)"
+          if [ -z "$expected_pkgs_sha" ] || [ "$actual_pkgs_sha" != "$expected_pkgs_sha" ]; then
+            echo "::error::Packages sha256 $actual_pkgs_sha != signed InRelease $expected_pkgs_sha"
+            exit 1
+          fi
+          if [ -z "$expected_pkgs_size" ] || [ "$actual_pkgs_size" != "$expected_pkgs_size" ]; then
+            echo "::error::Packages size $actual_pkgs_size != signed InRelease $expected_pkgs_size"
+            exit 1
+          fi
+          echo "verified InRelease signer=$signer_fpr Packages sha256=$actual_pkgs_sha size=$actual_pkgs_size"
+          stanza="$(awk 'BEGIN{RS="\n\n"} /^Package: golang\n/ {print; exit}' work/Packages)"
+          if [ -z "$stanza" ]; then
+            echo "::error::no golang stanza in Termux Packages index"
+            exit 1
+          fi
+          deb_version="$(printf '%s\n' "$stanza" | sed -n 's/^Version: //p')"
+          deb_version_noprefix="${deb_version#*:}"
+          if [ "$deb_version_noprefix" != "$GO_VERSION" ]; then
+            echo "::error::Termux golang version $deb_version does not match requested $GO_VERSION (no common version)"
+            exit 1
+          fi
+          deb_sha="$(printf '%s\n' "$stanza" | sed -n 's/^SHA256: //p')"
+          deb_size="$(printf '%s\n' "$stanza" | sed -n 's/^Size: //p')"
+          deb_file="$(printf '%s\n' "$stanza" | sed -n 's/^Filename: //p')"
+          deb_depends="$(printf '%s\n' "$stanza" | sed -n 's/^Depends: //p')"
+          if [ -z "$deb_sha" ] || [ -z "$deb_size" ] || [ -z "$deb_file" ]; then
+            echo "::error::Termux golang stanza missing SHA256, Size or Filename"
+            exit 1
+          fi
+          echo "Termux golang version=$deb_version depends=$deb_depends"
+          printf '%s' "$deb_depends" > work/golang-depends.txt
+          deb_name="golang_${deb_version}_aarch64.deb"
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 900 "https://packages.termux.dev/apt/termux-main/$deb_file" -o "work/$deb_name"
+          actual_sha="$(sha256sum "work/$deb_name" | awk '{print $1}')"
+          actual_size="$(stat -c %s "work/$deb_name")"
+          if [ "$actual_sha" != "$deb_sha" ]; then
+            echo "::error::deb sha256 $actual_sha != Packages $deb_sha"
+            exit 1
+          fi
+          if [ "$actual_size" != "$deb_size" ]; then
+            echo "::error::deb size $actual_size != Packages $deb_size"
+            exit 1
+          fi
+          echo "verified $deb_name sha256=$actual_sha size=$actual_size"
+          printf '%s' "$deb_name" > work/golang-deb-name.txt
+      - name: Check out publishing branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: gh-pages
+          path: site
+      - name: Repack and index packages
+        env:
+          GO_VERSION: ${{ inputs.go_version }}
+        run: |
+          set -eu
+          lic="BSD-3-Clause"
+          "$RUNNER_TEMP/repacker" -targz "work/go${GO_VERSION}.linux-amd64.tar.gz" -tree -name golang -version "$GO_VERSION" -arch amd64 -platform linux -license "$lic" -out site/packages -index site/index.json
+          "$RUNNER_TEMP/repacker" -targz "work/go${GO_VERSION}.linux-arm64.tar.gz" -tree -name golang -version "$GO_VERSION" -arch arm64 -platform linux -license "$lic" -out site/packages -index site/index.json
+          if python3 -c '
+          import json, sys
+          idx = json.load(open("site/index.json"))
+          names = {p["name"] for p in idx["packages"]}
+          sys.exit(0 if "clang" in names else 1)
+          '; then
+            deb_name="$(cat work/golang-deb-name.txt)"
+            "$RUNNER_TEMP/repacker" -deb "work/$deb_name" -license "$lic" -platform android -out site/packages -index site/index.json
+            echo "published android golang: clang dependency present in channel index"
+          else
+            deb_name="$(cat work/golang-deb-name.txt)"
+            mkdir -p "$RUNNER_TEMP/android-check"
+            "$RUNNER_TEMP/repacker" -deb "work/$deb_name" -license "$lic" -platform android -out "$RUNNER_TEMP/android-check"
+            echo "::warning::android golang NOT published: Termux golang Depends (clang) is absent from the snowpkg channel index"
+          fi
+          ls -l site/packages/golang_*.spkg
+          sha256sum site/packages/golang_*.spkg
+          python3 -c '
+          import json, os, sys
+          ver = os.environ["GO_VERSION"]
+          idx = json.load(open("site/index.json"))
+          linux = [p for p in idx["packages"] if p["name"] == "golang" and p["version"] == ver and p.get("platform") == "linux"]
+          for p in linux:
+              print(json.dumps(p, sort_keys=True))
+          if len(linux) != 2:
+              sys.exit(f"expected exactly 2 indexed linux golang {ver} entries, got {len(linux)}")
+          by_arch = {p["architecture"]: p["filename"] for p in linux}
+          want = {"amd64": f"packages/golang_{ver}_amd64.spkg", "arm64": f"packages/golang_{ver}_arm64.spkg"}
+          if by_arch != want:
+              sys.exit(f"linux filenames {by_arch} != expected {want}")
+          deps = [p["dependencies"] for p in linux]
+          if deps != [[], []]:
+              sys.exit(f"unexpected linux dependencies {deps}")
+          '
+      - name: Smoke test relocated linux payloads
+        env:
+          GO_VERSION: ${{ inputs.go_version }}
+        run: |
+          set -eu
+          for arch in amd64 arm64; do
+            dest="$RUNNER_TEMP/reloc-$arch"
+            rm -rf "$dest"
+            mkdir -p "$dest"
+            zstd -d -c "site/packages/golang_${GO_VERSION}_${arch}.spkg" | tar -xf - -C "$dest"
+            tar -tf <(zstd -d -c "site/packages/golang_${GO_VERSION}_${arch}.spkg") >/dev/null
+            if [ "$arch" = "amd64" ]; then
+              env -u GOROOT "$dest/payload/bin/go" version
+              env -u GOROOT "$dest/payload/bin/go" env GOROOT
+            else
+              qemu-aarch64 "$dest/payload/bin/go" version
+              qemu-aarch64 "$dest/payload/bin/go" env GOROOT
+            fi
+            mkdir -p "$dest/hello"
+            printf 'package main\nimport "fmt"\nfunc main() { fmt.Println("hello-reloc") }\n' > "$dest/hello/main.go"
+            if [ "$arch" = "amd64" ]; then
+              (cd "$dest/hello" && env -u GOROOT CGO_ENABLED=0 GOPROXY=off "$dest/payload/bin/go" run main.go)
+            else
+              (cd "$dest/hello" && env -u GOROOT CGO_ENABLED=0 GOPROXY=off qemu-aarch64 "$dest/payload/bin/go" run main.go)
+            fi
+          done
+      - name: Sign index
+        env:
+          SNOWPKG_GPG_PRIVATE_KEY: ${{ secrets.SNOWPKG_GPG_PRIVATE_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p -m 700 "$GNUPGHOME"
+          if [ -z "$SNOWPKG_GPG_PRIVATE_KEY" ]; then
+            echo "::error::SNOWPKG_GPG_PRIVATE_KEY secret is not set"
+            exit 1
+          fi
+          printf '%s' "$SNOWPKG_GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --batch --yes --pinentry-mode loopback --passphrase "" --armor --detach-sign -o site/index.json.sig site/index.json
+          gpg --batch --verify site/index.json.sig site/index.json
+      - name: Publish to gh-pages
+        run: |
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to publish"
+          else
+            git commit -m "Publish golang ${{ inputs.go_version }}"
+            git push origin gh-pages
+          fi

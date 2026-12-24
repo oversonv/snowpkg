@@ -29,6 +29,7 @@ func run(args []string) int {
 	versionFlag := fs.String("version", "", "package version (tar.gz mode only)")
 	archFlag := fs.String("arch", "", "package architecture: amd64, arm64 or all (tar.gz mode only)")
 	depsFlag := fs.String("dependencies", "", "comma-separated package dependencies (tar.gz mode only)")
+	treeFlag := fs.Bool("tree", false, "preserve directory tree under top-level dir in tar.gz mode (tar.gz mode only)")
 	batchDir := fs.String("batch", "", "directory of .deb files to repack (batch mode)")
 	license := fs.String("license", "", "free license identifier applied to the package (fallback in batch mode)")
 	licenseMapPath := fs.String("license-map", "", "JSON file mapping package name -> license (batch mode)")
@@ -39,7 +40,7 @@ func run(args []string) int {
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage:\n")
 		fmt.Fprintf(fs.Output(), "  repack -deb PIECE.deb -license MIT [-platform android|linux] [-name NAME] -out DIR [-index index.json]\n")
-		fmt.Fprintf(fs.Output(), "  repack -targz PIECE.tar.gz -name NAME -version VER -arch amd64|arm64 -license LICENSE [-platform linux] [-dependencies a,b] -out DIR [-index index.json]\n")
+		fmt.Fprintf(fs.Output(), "  repack -targz PIECE.tar.gz -name NAME -version VER -arch amd64|arm64 -license LICENSE [-platform linux] [-dependencies a,b] [-tree] -out DIR [-index index.json]\n")
 		fmt.Fprintf(fs.Output(), "  repack -batch DIR -license-map licenses.json -out DIR [-index index.json]\n\n")
 		fs.PrintDefaults()
 	}
@@ -84,8 +85,8 @@ func run(args []string) int {
 			fmt.Fprintf(os.Stderr, "error: invalid -arch %q (want amd64, arm64 or all)\n", *archFlag)
 			return exitUsage
 		}
-	} else if *versionFlag != "" || *archFlag != "" || *depsFlag != "" {
-		fmt.Fprintln(os.Stderr, "error: -version, -arch and -dependencies are only valid with -targz")
+	} else if *versionFlag != "" || *archFlag != "" || *depsFlag != "" || *treeFlag {
+		fmt.Fprintln(os.Stderr, "error: -version, -arch, -dependencies and -tree are only valid with -targz")
 		return exitUsage
 	}
 	if *debPath != "" && *licenseMapPath != "" {
@@ -146,6 +147,7 @@ func run(args []string) int {
 		Version:      *versionFlag,
 		GOArch:       *archFlag,
 		Dependencies: tarDeps,
+		Tree:         *treeFlag,
 	}
 	ctx := context.Background()
 

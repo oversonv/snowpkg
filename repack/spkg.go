@@ -35,6 +35,7 @@ type RepackOptions struct {
 	Version      string
 	GOArch       string
 	Dependencies []string
+	Tree         bool
 }
 
 // RepackResult describes a produced .spkg.
@@ -399,7 +400,22 @@ type payloadItem struct {
 // Hardlinks are materialised from already-collected regular files; special
 // files are skipped and counted in warnings.
 func readPayload(r io.Reader) (items []payloadItem, warnings int, err error) {
-	return readPayloadMode(r, false)
+	return readPayloadMode(r, false, false)
+}
+
+func transformTarTreeName(name string, isDir bool) (string, bool) {
+	parts := strings.Split(name, "/")
+	if len(parts) == 1 {
+		if isDir {
+			return "", true
+		}
+		return parts[0], false
+	}
+	rest := strings.Join(parts[1:], "/")
+	if rest == "" {
+		return "", true
+	}
+	return rest, false
 }
 
 func transformTarGzName(name string, isDir bool) (string, bool) {
@@ -429,7 +445,7 @@ func transformTarGzName(name string, isDir bool) (string, bool) {
 	return rest, false
 }
 
-func readPayloadMode(r io.Reader, tarMode bool) (items []payloadItem, warnings int, err error) {
+func readPayloadMode(r io.Reader, tarMode bool, treeMode bool) (items []payloadItem, warnings int, err error) {
 	tr := tar.NewReader(&countingReader{r: r, limit: maxDecompressedDataTar})
 	byPath := map[string]payloadItem{}
 
@@ -457,7 +473,13 @@ func readPayloadMode(r io.Reader, tarMode bool) (items []payloadItem, warnings i
 			continue
 		}
 		if tarMode {
-			mapped, skip := transformTarGzName(name, hdr.Typeflag == tar.TypeDir)
+			var mapped string
+			var skip bool
+			if treeMode {
+				mapped, skip = transformTarTreeName(name, hdr.Typeflag == tar.TypeDir)
+			} else {
+				mapped, skip = transformTarGzName(name, hdr.Typeflag == tar.TypeDir)
+			}
 			if skip {
 				_, _ = io.Copy(io.Discard, tr)
 				continue
@@ -519,7 +541,13 @@ func readPayloadMode(r io.Reader, tarMode bool) (items []payloadItem, warnings i
 				if nerr != nil {
 					return nil, warnings, fmt.Errorf("hardlink %q: %w", name, nerr)
 				}
-				transformed, skip := transformTarGzName(normalized, false)
+				var transformed string
+				var skip bool
+				if treeMode {
+					transformed, skip = transformTarTreeName(normalized, false)
+				} else {
+					transformed, skip = transformTarGzName(normalized, false)
+				}
 				if skip {
 					return nil, warnings, fmt.Errorf("hardlink %q target %q not yet emitted", name, hdr.Linkname)
 				}
@@ -680,7 +708,7 @@ func RepackOne(ctx context.Context, debPath string, opts RepackOptions) (*Repack
 func writePackage(ctx context.Context, opts RepackOptions, platform, name, version, debArch, goarch, license string, deps []string, scriptsData map[string][]byte, scripts []string, items []payloadItem, warnings int) (*RepackResult, error) {
 	entrypoints := []string{}
 	for _, it := range items {
-		if it.typeflag == tar.TypeReg && strings.HasPrefix(it.tarName, "payload/bin/") {
+		if (it.typeflag == tar.TypeReg || it.typeflag == tar.TypeSymlink) && strings.HasPrefix(it.tarName, "payload/bin/") {
 			rest := strings.TrimPrefix(it.tarName, "payload/bin/")
 			if rest != "" && !strings.Contains(rest, "/") {
 				entrypoints = append(entrypoints, it.tarName)
@@ -806,7 +834,7 @@ func RepackTarGz(ctx context.Context, tarPath string, opts RepackOptions) (*Repa
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", tarPath, err)
 	}
-	items, warnings, err := readPayloadMode(gz, true)
+	items, warnings, err := readPayloadMode(gz, true, opts.Tree)
 	closeErr := gz.Close()
 	if err != nil {
 		return nil, fmt.Errorf("%s: tar.gz: %w", tarPath, err)
