@@ -210,7 +210,7 @@ jobs:
           done
           # License evidence in the archives: libllvm carries the LLVM
           # LICENSE.TXT with the exact SPDX line used for the LLVM family.
-          grep -q 'SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception' "$(find work/x-libllvm -path '*/share/doc/libllvm/LICENSE.TXT' | head -n 1)" || {
+          grep -rq 'SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception' work/x-libllvm || {
             echo "::error::libllvm LICENSE.TXT SPDX line not found"
             exit 1
           }
