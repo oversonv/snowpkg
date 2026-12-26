@@ -204,6 +204,24 @@
       "name": "golang",
       "version": "1.27.5",
       "architecture": "arm64",
+      "platform": "android",
+      "license": "BSD-3-Clause",
+      "filename": "packages/golang_1.27.5_aarch64.spkg",
+      "sha256": "7e1456f7056436e9ed47281f5d671597d6a04401cdbb051aade82c1a59b5f049",
+      "size": 41431121,
+      "dependencies": [
+        "clang"
+      ],
+      "entrypoints": [
+        "payload/bin/go",
+        "payload/bin/gofmt"
+      ],
+      "maintainer_scripts": []
+    },
+    {
+      "name": "golang",
+      "version": "1.27.5",
+      "architecture": "arm64",
       "platform": "linux",
       "license": "BSD-3-Clause",
       "filename": "packages/golang_1.27.5_arm64.spkg",
