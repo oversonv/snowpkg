@@ -1,0 +1,307 @@
+name: Publish clang (android chain)
+
+# Publishes clang and its full Termux dependency closure to the snowpkg
+# channel (android/aarch64), in dependency order. This unblocks the
+# android golang entry in publish-go.yml, which auto-publishes only when
+# `clang` is present in the channel index (Termux golang Depends: clang).
+#
+# Verification mirrors publish-uv.yml / publish-go.yml exactly: the Termux
+# Packages index is verified against the signed InRelease (termux-keyring
+# deb verified against its own stanza first, signer pinned), and every deb
+# is verified against its Packages stanza SHA256/Size before repacking.
+# Ready binaries only; maintainer scripts are preserved verbatim by the
+# repacker and never executed.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-gh-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.20.x'
+      - name: Install repack tool dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd xz-utils gnupg binutils
+      - name: Build repacker
+        run: |
+          (cd repack && go build -o "$RUNNER_TEMP/repacker" .)
+      # Package manifest: name<TAB>expected-version<TAB>license, in
+      # dependency order (leaves first, clang last). Licenses are taken
+      # from the deb payloads themselves (usr/share/doc/<pkg>/copyright
+      # or LICENSE.TXT); see the clang lane report. If Termux bumps a
+      # version, this workflow fails on the version assert below until
+      # the manifest is deliberately updated.
+      - name: Write package manifest
+        run: |
+          mkdir -p work/debs
+          cat > work/manifest.tsv <<'EOF'
+          libc++	30	NCSA
+          libffi	3.8.3	MIT
+          zlib	1.4	Zlib
+          liblzma	5.8.5	0BSD
+          libandroid-glob	0.6-3	BSD-3-Clause
+          libiconv	1.19.1	LGPL-2.1-only
+          ncurses	6.6.20260307+really6.5.20250830	MIT
+          ndk-sysroot	30	NCSA
+          libxml2	2.15.4-1	MIT
+          zstd	1.6.0	GPL-2.0-only
+          libllvm	21.1.8-3	Apache-2.0 WITH LLVM-exception
+          libcompiler-rt	21.1.8-3	Apache-2.0 WITH LLVM-exception
+          lld	21.1.8-3	Apache-2.0 WITH LLVM-exception
+          llvm	21.1.8-3	Apache-2.0 WITH LLVM-exception
+          clang	21.1.8-3	Apache-2.0 WITH LLVM-exception
+          EOF
+          cat work/manifest.tsv
+      - name: Download and verify Termux index and debs
+        env:
+          TERMUX_REPO_SIGNER_FPR: CC72CF8BA7DBFA0182877D045A897D96E57CF20C
+        run: |
+          set -eu
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" -o work/Packages
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/dists/stable/InRelease" -o work/InRelease
+          kr_stanza="$(awk 'BEGIN{RS="\n\n"} /^Package: termux-keyring\n/ {print; exit}' work/Packages)"
+          if [ -z "$kr_stanza" ]; then
+            echo "::error::no termux-keyring stanza in Termux Packages index"
+            exit 1
+          fi
+          kr_sha="$(printf '%s\n' "$kr_stanza" | sed -n 's/^SHA256: //p')"
+          kr_size="$(printf '%s\n' "$kr_stanza" | sed -n 's/^Size: //p')"
+          kr_file="$(printf '%s\n' "$kr_stanza" | sed -n 's/^Filename: //p')"
+          if [ -z "$kr_sha" ] || [ -z "$kr_size" ] || [ -z "$kr_file" ]; then
+            echo "::error::termux-keyring stanza missing SHA256, Size or Filename"
+            exit 1
+          fi
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 "https://packages.termux.dev/apt/termux-main/$kr_file" -o work/termux-keyring.deb
+          kr_actual_sha="$(sha256sum work/termux-keyring.deb | awk '{print $1}')"
+          kr_actual_size="$(stat -c %s work/termux-keyring.deb)"
+          if [ "$kr_actual_sha" != "$kr_sha" ] || [ "$kr_actual_size" != "$kr_size" ]; then
+            echo "::error::termux-keyring deb sha256/size mismatch vs Packages stanza"
+            exit 1
+          fi
+          rm -rf work/keyring-extract
+          mkdir -p work/keyring-extract
+          dpkg-deb -x work/termux-keyring.deb work/keyring-extract
+          find work/keyring-extract -type f -path '*termux-keyring*' -name '*.gpg' | sort > work/keyring-files.txt
+          if [ ! -s work/keyring-files.txt ]; then
+            echo "::error::no keyring files in termux-keyring deb"
+            exit 1
+          fi
+          : > work/termux-keyring.gpg
+          while IFS= read -r kf; do
+            cat "$kf" >> work/termux-keyring.gpg
+          done < work/keyring-files.txt
+          if ! gpgv --keyring "$PWD/work/termux-keyring.gpg" --status-fd 3 work/InRelease 3>work/gpgv-status.txt; then
+            echo "::error::InRelease signature verification failed"
+            exit 1
+          fi
+          signer_fpr="$(awk '$2=="VALIDSIG" {print $3; exit}' work/gpgv-status.txt)"
+          if [ "$signer_fpr" != "$TERMUX_REPO_SIGNER_FPR" ]; then
+            echo "::error::InRelease signer $signer_fpr != pinned $TERMUX_REPO_SIGNER_FPR"
+            exit 1
+          fi
+          expected_pkgs_sha="$(awk '/^SHA256:/{insha=1; next} /^[^ ]+:/{insha=0} insha && $3=="main/binary-aarch64/Packages" {print $1; exit}' work/InRelease)"
+          expected_pkgs_size="$(awk '/^SHA256:/{insha=1; next} /^[^ ]+:/{insha=0} insha && $3=="main/binary-aarch64/Packages" {print $2; exit}' work/InRelease)"
+          actual_pkgs_sha="$(sha256sum work/Packages | awk '{print $1}')"
+          actual_pkgs_size="$(stat -c %s work/Packages)"
+          if [ -z "$expected_pkgs_sha" ] || [ "$actual_pkgs_sha" != "$expected_pkgs_sha" ]; then
+            echo "::error::Packages sha256 $actual_pkgs_sha != signed InRelease $expected_pkgs_sha"
+            exit 1
+          fi
+          if [ -z "$expected_pkgs_size" ] || [ "$actual_pkgs_size" != "$expected_pkgs_size" ]; then
+            echo "::error::Packages size $actual_pkgs_size != signed InRelease $expected_pkgs_size"
+            exit 1
+          fi
+          echo "verified InRelease signer=$signer_fpr Packages sha256=$actual_pkgs_sha size=$actual_pkgs_size"
+          # Per-package: stanza must match manifest version/arch exactly,
+          # no epoch (colon) in version, deb sha256/size must match stanza.
+          : > work/deb-files.tsv
+          while IFS="$(printf '\t')" read -r pkg want_version lic; do
+            stanza="$(awk -v p="Package: $pkg" 'BEGIN{RS="\n\n"} substr($0,1,length(p)+1) == (p "\n") {print; exit}' work/Packages)"
+            if [ -z "$stanza" ]; then
+              echo "::error::no stanza for $pkg in Termux Packages index"
+              exit 1
+            fi
+            deb_version="$(printf '%s\n' "$stanza" | sed -n 's/^Version: //p')"
+            deb_arch="$(printf '%s\n' "$stanza" | sed -n 's/^Architecture: //p')"
+            deb_sha="$(printf '%s\n' "$stanza" | sed -n 's/^SHA256: //p')"
+            deb_size="$(printf '%s\n' "$stanza" | sed -n 's/^Size: //p')"
+            deb_file="$(printf '%s\n' "$stanza" | sed -n 's/^Filename: //p')"
+            deb_depends="$(printf '%s\n' "$stanza" | sed -n 's/^Depends: //p')"
+            if [ "$deb_version" != "$want_version" ]; then
+              echo "::error::$pkg Termux version $deb_version != manifest $want_version"
+              exit 1
+            fi
+            case "$deb_version" in
+              *:*)
+                echo "::error::$pkg version $deb_version contains an epoch colon; refusing to publish"
+                exit 1
+                ;;
+            esac
+            if [ "$deb_arch" != "aarch64" ]; then
+              echo "::error::$pkg arch $deb_arch != aarch64"
+              exit 1
+            fi
+            if [ -z "$deb_sha" ] || [ -z "$deb_size" ] || [ -z "$deb_file" ]; then
+              echo "::error::$pkg stanza missing SHA256, Size or Filename"
+              exit 1
+            fi
+            deb_name="$(basename "$deb_file")"
+            # Verify the deb filename Debian version component agrees too.
+            case "$deb_name" in
+              "${pkg}_${deb_version}_aarch64.deb") ;;
+              *)
+                echo "::error::$pkg deb filename $deb_name does not match ${pkg}_${deb_version}_aarch64.deb"
+                exit 1
+                ;;
+            esac
+            echo "Termux $pkg version=$deb_version depends=$deb_depends"
+            curl -fsSL --retry 3 --connect-timeout 15 --max-time 900 "https://packages.termux.dev/apt/termux-main/$deb_file" -o "work/debs/$deb_name"
+            actual_sha="$(sha256sum "work/debs/$deb_name" | awk '{print $1}')"
+            actual_size="$(stat -c %s "work/debs/$deb_name")"
+            if [ "$actual_sha" != "$deb_sha" ]; then
+              echo "::error::$pkg deb sha256 $actual_sha != Packages $deb_sha"
+              exit 1
+            fi
+            if [ "$actual_size" != "$deb_size" ]; then
+              echo "::error::$pkg deb size $actual_size != Packages $deb_size"
+              exit 1
+            fi
+            echo "verified $deb_name sha256=$actual_sha size=$actual_size"
+            printf '%s\t%s\t%s\n' "$pkg" "$deb_name" "$lic" >> work/deb-files.tsv
+          done < work/manifest.tsv
+      - name: Inspect payloads (readelf, archives, licenses)
+        run: |
+          set -eu
+          while IFS="$(printf '\t')" read -r pkg deb_name lic; do
+            echo "== $pkg ($deb_name) license=$lic"
+            ar t "work/debs/$deb_name"
+            rm -rf "work/x-$pkg"
+            mkdir -p "work/x-$pkg"
+            dpkg-deb -x "work/debs/$deb_name" "work/x-$pkg"
+          done < work/deb-files.tsv
+          clang_bin="$(find work/x-clang -path '*/usr/bin/clang-21' | head -n 1)"
+          if [ -z "$clang_bin" ]; then
+            echo "::error::clang-21 binary not found in clang deb payload"
+            exit 1
+          fi
+          readelf -h "$clang_bin" | grep -E 'Class:|Machine:|Type:'
+          readelf -h "$clang_bin" | grep -q 'Machine:.*AArch64' || { echo "::error::clang-21 is not AArch64"; exit 1; }
+          readelf -l "$clang_bin" | grep -q '/system/bin/linker64' || { echo "::error::clang-21 INTERP is not /system/bin/linker64"; exit 1; }
+          readelf -d "$clang_bin" | grep -E 'NEEDED|RUNPATH'
+          for lib in libLLVM.so; do
+            found_lib="$(find work/x-libllvm -name "$lib" | head -n 1)"
+            if [ -z "$found_lib" ]; then
+              echo "::error::$lib not found in libllvm payload"
+              exit 1
+            fi
+            readelf -h "$found_lib" | grep -q 'Machine:.*AArch64' || { echo "::error::$lib is not AArch64"; exit 1; }
+          done
+          # License evidence in the archives: libllvm carries the LLVM
+          # LICENSE.TXT with the exact SPDX line used for the LLVM family.
+          grep -rq 'SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception' work/x-libllvm || {
+            echo "::error::libllvm LICENSE.TXT SPDX line not found"
+            exit 1
+          }
+          echo "license evidence: libllvm LICENSE.TXT SPDX Apache-2.0 WITH LLVM-exception OK"
+          # Every non-LLVM-family package must carry a copyright file or
+          # symlink in its payload (the license-isolation evidence).
+          for pkg in libc++ libffi zlib liblzma libandroid-glob libiconv ncurses ndk-sysroot libxml2 zstd; do
+            if ! find "work/x-$pkg" \( -name copyright -o -name COPYING -o -name 'LICENSE*' \) | grep -q .; then
+              echo "::error::$pkg has no copyright/COPYING/LICENSE file in payload"
+              exit 1
+            fi
+          done
+          echo "copyright/COPYING presence OK for all non-LLVM packages"
+      - name: Check out publishing branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: gh-pages
+          path: site
+      - name: Repack and index packages (dependency order)
+        run: |
+          set -eu
+          while IFS="$(printf '\t')" read -r pkg deb_name lic; do
+            "$RUNNER_TEMP/repacker" -deb "work/debs/$deb_name" -license "$lic" -platform android -out site/packages -index site/index.json
+          done < work/deb-files.tsv
+          ls -l site/packages/*_aarch64.spkg
+          sha256sum site/packages/*_aarch64.spkg
+          python3 -c '
+          import hashlib, json, os, sys
+          manifest = []
+          for line in open("work/manifest.tsv"):
+              parts = line.rstrip("\n").split("\t")
+              if len(parts) == 3:
+                  manifest.append(tuple(parts))
+          if len(manifest) != 15:
+              sys.exit(f"expected 15 manifest packages, got {len(manifest)}")
+          names = [m[0] for m in manifest]
+          idx = json.load(open("site/index.json"))
+          colon = chr(58)
+          for name, version, lic in manifest:
+              entries = [p for p in idx["packages"] if p["name"] == name]
+              if len(entries) != 1:
+                  sys.exit(f"{name}: expected exactly 1 index entry, got {len(entries)}")
+              p = entries[0]
+              print(json.dumps(p, sort_keys=True))
+              if p["version"] != version or colon in p["version"] or colon in p["filename"]:
+                  sys.exit(f"{name}: version/filename mismatch or epoch leak: {p['version']} {p['filename']}")
+              if p.get("platform") != "android" or p["architecture"] != "arm64":
+                  sys.exit(f"{name}: platform/arch {p.get('platform')}/{p['architecture']} != android/arm64")
+              want = f"packages/{name}_{version}_aarch64.spkg"
+              if p["filename"] != want:
+                  sys.exit(f"{name}: filename {p['filename']} != expected {want}")
+              if p["license"] != lic:
+                  sys.exit(f"{name}: license {p['license']} != manifest {lic}")
+              data = open(os.path.join("site", p["filename"]), "rb").read()
+              if hashlib.sha256(data).hexdigest() != p["sha256"] or len(data) != p["size"]:
+                  sys.exit(f"{name}: index sha256/size do not match published spkg bytes")
+              outside = [d for d in p["dependencies"] if d not in names]
+              if outside:
+                  sys.exit(f"{name}: dependencies outside the published closure: {outside}")
+          # Topological check: every dependency appears earlier in the
+          # manifest (dependency order), except self-evidently none.
+          pos = {n: i for i, n in enumerate(names)}
+          for name, _, _ in manifest:
+              p = next(q for q in idx["packages"] if q["name"] == name)
+              for d in p["dependencies"]:
+                  if pos[d] >= pos[name]:
+                      sys.exit(f"{name}: dependency {d} is not ordered before it in the manifest")
+          print("index assertions OK for", len(manifest), "packages")
+          '
+      - name: Sign index
+        env:
+          SNOWPKG_GPG_PRIVATE_KEY: ${{ secrets.SNOWPKG_GPG_PRIVATE_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p -m 700 "$GNUPGHOME"
+          if [ -z "$SNOWPKG_GPG_PRIVATE_KEY" ]; then
+            echo "::error::SNOWPKG_GPG_PRIVATE_KEY secret is not set"
+            exit 1
+          fi
+          printf '%s' "$SNOWPKG_GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --batch --yes --pinentry-mode loopback --passphrase "" --armor --detach-sign -o site/index.json.sig site/index.json
+          gpg --batch --verify site/index.json.sig site/index.json
+      - name: Publish to gh-pages
+        run: |
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to publish"
+          else
+            git commit -m "Publish clang android chain (15 packages)"
+            git push origin gh-pages
+          fi
